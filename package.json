@@ -2,8 +2,29 @@
   "name": "syne",
   "version": "0.1.0",
   "description": "Fast, local-first CLI for extracting codebase architecture, detecting drift, and building token-efficient AI snapshots.",
-  "type": "module",
+  "author": "Vi Quang Huy",
   "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/huyvi864-BE/syne.git"
+  },
+  "homepage": "https://github.com/huyvi864-BE/syne#readme",
+  "bugs": {
+    "url": "https://github.com/huyvi864-BE/syne/issues"
+  },
+  "keywords": [
+    "architecture",
+    "architecture-drift",
+    "mermaid",
+    "codebase-map",
+    "ai-agent",
+    "agent-skill",
+    "context-engineering",
+    "static-analysis",
+    "circular-dependencies",
+    "cli"
+  ],
   "engines": {
     "node": ">=20.0.0"
   },
@@ -20,6 +41,7 @@
   },
   "files": [
     "dist",
+    "skill",
     "README.md",
     "LICENSE"
   ],
@@ -28,7 +50,8 @@
     "dev": "tsup --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "prepublishOnly": "npm run build && npm test"
   },
   "dependencies": {
     "commander": "^13.0.0",
