@@ -1,0 +1,19 @@
+enum OrderStatus {
+  PENDING
+  PAID
+  CANCELLED
+}
+
+model User {
+  id     String  @id @default(cuid())
+  email  String  @unique
+  orders Order[]
+}
+
+model Order {
+  id         String      @id @default(cuid())
+  userId     String
+  totalCents Int
+  status     OrderStatus @default(PENDING)
+  user       User        @relation(fields: [userId], references: [id])
+}

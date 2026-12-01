@@ -1,0 +1,245 @@
+{
+  "schemaVersion": "0.1",
+  "meta": {
+    "name": "nextjs-prisma-shop",
+    "languages": [
+      "typescript"
+    ],
+    "frameworks": [
+      "nextjs",
+      "prisma",
+      "react"
+    ]
+  },
+  "infra": {
+    "services": [],
+    "envKeys": [
+      "DATABASE_URL",
+      "NEXTAUTH_SECRET",
+      "STRIPE_SECRET_KEY"
+    ],
+    "externalDeps": [
+      {
+        "name": "@prisma/client",
+        "category": "db",
+        "version": "^6.0.0"
+      },
+      {
+        "name": "next",
+        "category": "framework",
+        "version": "^15.1.0"
+      },
+      {
+        "name": "react",
+        "category": "framework",
+        "version": "^19.0.0"
+      },
+      {
+        "name": "stripe",
+        "category": "http",
+        "version": "^17.3.0"
+      }
+    ]
+  },
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/api/orders",
+      "module": "app/api",
+      "file": "app/api/orders/route.ts",
+      "handler": "GET",
+      "framework": "nextjs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/orders",
+      "module": "app/api",
+      "file": "app/api/orders/route.ts",
+      "handler": "POST",
+      "framework": "nextjs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/users/[id]",
+      "module": "app/api",
+      "file": "app/api/users/[id]/route.ts",
+      "handler": "DELETE",
+      "framework": "nextjs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/users/[id]",
+      "module": "app/api",
+      "file": "app/api/users/[id]/route.ts",
+      "handler": "GET",
+      "framework": "nextjs"
+    }
+  ],
+  "dataModels": [
+    {
+      "name": "Order",
+      "kind": "model",
+      "fields": [
+        {
+          "name": "id",
+          "type": "String",
+          "key": "pk"
+        },
+        {
+          "name": "status",
+          "type": "OrderStatus"
+        },
+        {
+          "name": "totalCents",
+          "type": "Int"
+        },
+        {
+          "name": "userId",
+          "type": "String",
+          "key": "fk"
+        }
+      ],
+      "relations": [
+        {
+          "target": "User",
+          "kind": "N:1",
+          "field": "userId"
+        }
+      ],
+      "source": "prisma/schema.prisma"
+    },
+    {
+      "name": "OrderStatus",
+      "kind": "enum",
+      "fields": [
+        {
+          "name": "CANCELLED",
+          "type": "enum"
+        },
+        {
+          "name": "PAID",
+          "type": "enum"
+        },
+        {
+          "name": "PENDING",
+          "type": "enum"
+        }
+      ],
+      "relations": [],
+      "source": "prisma/schema.prisma"
+    },
+    {
+      "name": "User",
+      "kind": "model",
+      "fields": [
+        {
+          "name": "email",
+          "type": "String",
+          "key": "unique"
+        },
+        {
+          "name": "id",
+          "type": "String",
+          "key": "pk"
+        }
+      ],
+      "relations": [
+        {
+          "target": "Order",
+          "kind": "1:N"
+        }
+      ],
+      "source": "prisma/schema.prisma"
+    }
+  ],
+  "moduleGraph": {
+    "granularity": "module",
+    "collapsedDepth": 2,
+    "nodes": [
+      {
+        "id": "app/api",
+        "path": "app/api",
+        "layer": "api",
+        "files": 2,
+        "fanIn": 0,
+        "fanOut": 2
+      },
+      {
+        "id": "src/db",
+        "path": "src/db",
+        "layer": "data",
+        "files": 1,
+        "fanIn": 2,
+        "fanOut": 0
+      },
+      {
+        "id": "src/domain/orders",
+        "path": "src/domain/orders",
+        "layer": "domain",
+        "files": 1,
+        "fanIn": 2,
+        "fanOut": 2,
+        "domain": "orders"
+      },
+      {
+        "id": "src/domain/users",
+        "path": "src/domain/users",
+        "layer": "domain",
+        "files": 1,
+        "fanIn": 2,
+        "fanOut": 2,
+        "domain": "users"
+      }
+    ],
+    "edges": [
+      {
+        "from": "app/api",
+        "to": "src/domain/orders",
+        "kind": "import",
+        "weight": 1
+      },
+      {
+        "from": "app/api",
+        "to": "src/domain/users",
+        "kind": "import",
+        "weight": 1
+      },
+      {
+        "from": "src/domain/orders",
+        "to": "src/db",
+        "kind": "import",
+        "weight": 1
+      },
+      {
+        "from": "src/domain/orders",
+        "to": "src/domain/users",
+        "kind": "import",
+        "weight": 1
+      },
+      {
+        "from": "src/domain/users",
+        "to": "src/db",
+        "kind": "import",
+        "weight": 1
+      },
+      {
+        "from": "src/domain/users",
+        "to": "src/domain/orders",
+        "kind": "import",
+        "weight": 1
+      }
+    ]
+  },
+  "metrics": {
+    "filesScanned": 8,
+    "modules": 4,
+    "routes": 4,
+    "models": 3,
+    "services": 0,
+    "edges": 6,
+    "circularDeps": 1,
+    "orphanModules": 0,
+    "maxFanIn": 2,
+    "maxFanOut": 2
+  }
+}

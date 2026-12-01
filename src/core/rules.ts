@@ -137,6 +137,7 @@ export function evaluateRules(
 
   const seenBoundaryEdges = new Set<string>();
   for (const edge of snapshot.moduleGraph.edges) {
+    if (edge.kind === 'type') continue;
     const fromNode = nodeMap.get(edge.from);
     const toNode = nodeMap.get(edge.to);
     if (!fromNode || !toNode) continue;

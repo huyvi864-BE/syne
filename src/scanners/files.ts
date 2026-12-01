@@ -22,6 +22,14 @@ export const DEFAULT_IGNORE_GLOBS: readonly string[] = [
   '**/__pycache__/**',
   '**/*.min.js',
   '**/*.map',
+  'examples/**',
+  'tests/**',
+  '__tests__/**',
+  '**/*.test.{ts,tsx,js,jsx}',
+  '**/*.spec.{ts,tsx,js,jsx}',
+  '**/*.d.ts',
+  '**/*.md',
+  'LICENSE*',
 ];
 
 /** Returns true only for safe env template files (never real .env secret files). */
@@ -36,16 +44,30 @@ export function isForbiddenSecretFile(filePath: string): boolean {
   return /^\.env($|\.)/i.test(base) && !isSafeEnvTemplate(filePath);
 }
 
+async function readSyneIgnore(rootDir: string): Promise<string[]> {
+  try {
+    const raw = await readFile(path.join(rootDir, '.syneignore'), 'utf8');
+    return raw
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0 && !line.startsWith('#'))
+      .map((line) => line.replace(/^\/+/, ''));
+  } catch {
+    return [];
+  }
+}
+
 /** Discovers repository files deterministically while strictly excluding secret .env files. */
 export async function discoverRepoFiles(
   rootDir: string,
   extraIgnore: readonly string[] = [],
 ): Promise<string[]> {
+  const syneIgnore = await readSyneIgnore(rootDir);
   const entries = await fg(['**/*'], {
     cwd: rootDir,
     onlyFiles: true,
     dot: true,
-    ignore: [...DEFAULT_IGNORE_GLOBS, ...extraIgnore],
+    ignore: [...DEFAULT_IGNORE_GLOBS, ...syneIgnore, ...extraIgnore],
   });
 
   return entries

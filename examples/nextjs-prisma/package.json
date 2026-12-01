@@ -1,0 +1,11 @@
+{
+  "name": "nextjs-prisma-shop",
+  "version": "0.1.0",
+  "private": true,
+  "dependencies": {
+    "@prisma/client": "^6.0.0",
+    "next": "^15.1.0",
+    "react": "^19.0.0",
+    "stripe": "^17.3.0"
+  }
+}

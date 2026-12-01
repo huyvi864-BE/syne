@@ -1,0 +1,257 @@
+{
+  "schemaVersion": "0.1",
+  "meta": {
+    "name": "fastapi-docker",
+    "languages": [
+      "python",
+      "sql"
+    ],
+    "frameworks": [
+      "fastapi"
+    ]
+  },
+  "infra": {
+    "services": [
+      {
+        "id": "api",
+        "name": "api",
+        "kind": "app",
+        "source": "docker-compose.yml",
+        "ports": [
+          8000
+        ],
+        "dependsOn": [
+          "postgres",
+          "rabbitmq",
+          "redis"
+        ]
+      },
+      {
+        "id": "dockerfile",
+        "name": "dockerfile",
+        "kind": "app",
+        "source": "Dockerfile",
+        "image": "python:3.12-slim",
+        "ports": [
+          8000
+        ]
+      },
+      {
+        "id": "postgres",
+        "name": "postgres",
+        "kind": "database",
+        "source": "docker-compose.yml",
+        "image": "postgres:16-alpine",
+        "ports": [
+          5432
+        ]
+      },
+      {
+        "id": "rabbitmq",
+        "name": "rabbitmq",
+        "kind": "queue",
+        "source": "docker-compose.yml",
+        "image": "rabbitmq:3-management-alpine",
+        "ports": [
+          5672
+        ]
+      },
+      {
+        "id": "redis",
+        "name": "redis",
+        "kind": "cache",
+        "source": "docker-compose.yml",
+        "image": "redis:7-alpine",
+        "ports": [
+          6379
+        ]
+      }
+    ],
+    "envKeys": [
+      "APP_ENV",
+      "DATABASE_URL",
+      "OPENAI_API_KEY",
+      "POSTGRES_DB",
+      "POSTGRES_USER",
+      "REDIS_URL"
+    ],
+    "externalDeps": [
+      {
+        "name": "celery",
+        "category": "queue",
+        "version": "==5.4.0"
+      },
+      {
+        "name": "fastapi",
+        "category": "framework",
+        "version": "==0.115.0"
+      },
+      {
+        "name": "openai",
+        "category": "ai",
+        "version": "==1.55.0"
+      },
+      {
+        "name": "redis",
+        "category": "cache",
+        "version": "==5.2.0"
+      },
+      {
+        "name": "sqlalchemy",
+        "category": "db",
+        "version": "==2.0.36"
+      }
+    ]
+  },
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/v1/tasks",
+      "module": "app/api",
+      "file": "app/api/tasks.py",
+      "handler": "list_tasks_endpoint",
+      "framework": "fastapi"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/tasks",
+      "module": "app/api",
+      "file": "app/api/tasks.py",
+      "handler": "create_task_endpoint",
+      "framework": "fastapi"
+    },
+    {
+      "method": "WS",
+      "path": "/v1/tasks/stream",
+      "module": "app/api",
+      "file": "app/api/tasks.py",
+      "handler": "task_stream",
+      "framework": "fastapi"
+    }
+  ],
+  "dataModels": [
+    {
+      "name": "tasks",
+      "kind": "table",
+      "fields": [
+        {
+          "name": "id",
+          "type": "SERIAL",
+          "key": "pk"
+        },
+        {
+          "name": "owner_id",
+          "type": "INT",
+          "key": "fk"
+        },
+        {
+          "name": "title",
+          "type": "VARCHAR(255)"
+        }
+      ],
+      "relations": [
+        {
+          "target": "users",
+          "kind": "N:1",
+          "field": "owner_id"
+        }
+      ],
+      "source": "db/init.sql"
+    },
+    {
+      "name": "users",
+      "kind": "table",
+      "fields": [
+        {
+          "name": "email",
+          "type": "VARCHAR(255)",
+          "key": "unique"
+        },
+        {
+          "name": "id",
+          "type": "SERIAL",
+          "key": "pk"
+        }
+      ],
+      "relations": [],
+      "source": "db/init.sql"
+    }
+  ],
+  "moduleGraph": {
+    "granularity": "module",
+    "collapsedDepth": 2,
+    "nodes": [
+      {
+        "id": "app/api",
+        "path": "app/api",
+        "layer": "api",
+        "files": 1,
+        "fanIn": 0,
+        "fanOut": 1
+      },
+      {
+        "id": "app/db",
+        "path": "app/db",
+        "layer": "data",
+        "files": 1,
+        "fanIn": 1,
+        "fanOut": 0
+      },
+      {
+        "id": "app/services",
+        "path": "app/services",
+        "layer": "domain",
+        "files": 1,
+        "fanIn": 2,
+        "fanOut": 2
+      },
+      {
+        "id": "app/workers",
+        "path": "app/workers",
+        "layer": "infra",
+        "files": 1,
+        "fanIn": 1,
+        "fanOut": 1,
+        "domain": "workers"
+      }
+    ],
+    "edges": [
+      {
+        "from": "app/api",
+        "to": "app/services",
+        "kind": "import",
+        "weight": 1
+      },
+      {
+        "from": "app/services",
+        "to": "app/db",
+        "kind": "import",
+        "weight": 1
+      },
+      {
+        "from": "app/services",
+        "to": "app/workers",
+        "kind": "import",
+        "weight": 1
+      },
+      {
+        "from": "app/workers",
+        "to": "app/services",
+        "kind": "import",
+        "weight": 1
+      }
+    ]
+  },
+  "metrics": {
+    "filesScanned": 9,
+    "modules": 4,
+    "routes": 3,
+    "models": 2,
+    "services": 5,
+    "edges": 4,
+    "circularDeps": 1,
+    "orphanModules": 0,
+    "maxFanIn": 2,
+    "maxFanOut": 2
+  }
+}

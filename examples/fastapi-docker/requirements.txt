@@ -1,0 +1,5 @@
+fastapi==0.115.0
+sqlalchemy==2.0.36
+redis==5.2.0
+celery==5.4.0
+openai==1.55.0

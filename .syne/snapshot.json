@@ -1,0 +1,143 @@
+{
+  "schemaVersion": "0.1",
+  "meta": {
+    "name": "syne",
+    "languages": [
+      "typescript"
+    ],
+    "frameworks": [],
+    "packageManager": "npm"
+  },
+  "infra": {
+    "services": [],
+    "envKeys": [],
+    "externalDeps": []
+  },
+  "routes": [],
+  "dataModels": [],
+  "moduleGraph": {
+    "granularity": "module",
+    "collapsedDepth": 2,
+    "nodes": [
+      {
+        "id": "root",
+        "path": ".",
+        "layer": "unknown",
+        "files": 2,
+        "fanIn": 0,
+        "fanOut": 0
+      },
+      {
+        "id": "src",
+        "path": "src",
+        "layer": "app",
+        "files": 2,
+        "fanIn": 0,
+        "fanOut": 4
+      },
+      {
+        "id": "src/core",
+        "path": "src/core",
+        "layer": "domain",
+        "files": 3,
+        "fanIn": 2,
+        "fanOut": 2
+      },
+      {
+        "id": "src/renderers",
+        "path": "src/renderers",
+        "layer": "app",
+        "files": 2,
+        "fanIn": 1,
+        "fanOut": 2,
+        "domain": "renderers"
+      },
+      {
+        "id": "src/scanners",
+        "path": "src/scanners",
+        "layer": "app",
+        "files": 5,
+        "fanIn": 2,
+        "fanOut": 1,
+        "domain": "scanners"
+      },
+      {
+        "id": "src/schema",
+        "path": "src/schema",
+        "layer": "data",
+        "files": 1,
+        "fanIn": 4,
+        "fanOut": 0,
+        "domain": "schema"
+      }
+    ],
+    "edges": [
+      {
+        "from": "src",
+        "to": "src/core",
+        "kind": "import",
+        "weight": 6
+      },
+      {
+        "from": "src",
+        "to": "src/renderers",
+        "kind": "import",
+        "weight": 4
+      },
+      {
+        "from": "src",
+        "to": "src/scanners",
+        "kind": "import",
+        "weight": 6
+      },
+      {
+        "from": "src",
+        "to": "src/schema",
+        "kind": "import",
+        "weight": 2
+      },
+      {
+        "from": "src/core",
+        "to": "src/scanners",
+        "kind": "import",
+        "weight": 5
+      },
+      {
+        "from": "src/core",
+        "to": "src/schema",
+        "kind": "import",
+        "weight": 3
+      },
+      {
+        "from": "src/renderers",
+        "to": "src/core",
+        "kind": "import",
+        "weight": 4
+      },
+      {
+        "from": "src/renderers",
+        "to": "src/schema",
+        "kind": "import",
+        "weight": 2
+      },
+      {
+        "from": "src/scanners",
+        "to": "src/schema",
+        "kind": "import",
+        "weight": 5
+      }
+    ]
+  },
+  "metrics": {
+    "filesScanned": 20,
+    "modules": 6,
+    "routes": 0,
+    "models": 0,
+    "services": 0,
+    "edges": 9,
+    "circularDeps": 0,
+    "orphanModules": 1,
+    "maxFanIn": 4,
+    "maxFanOut": 4
+  }
+}

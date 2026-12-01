@@ -181,10 +181,12 @@ Running `syne scan` twice on an unchanged repository MUST produce byte-identical
 The CLI binary `syne` exposes four subcommands via `commander`.
 
 ### 3.1 `syne scan [path]`
-Scans a repository (defaulting to `.`) to extract infrastructure, routes, data models, and the module dependency graph, emitting `.syne/snapshot.json` and/or `.syne/architecture.mmd`.
+Scans a repository (defaulting to `.`) to extract infrastructure, routes, data models, and the module dependency graph, emitting `.syne/snapshot.json` and `ARCHITECTURE.md` (with System Container + Module Dependency Mermaid diagrams).
 
 - **Flags:**
-  - `-o, --out <dir>` — Output directory (default: `.syne`).
+  - `-o, --out <path>` — Snapshot output file or directory (default: `.syne/snapshot.json`).
+  - `--doc <file>` — Markdown architecture document path (default: `ARCHITECTURE.md`).
+  - `--no-doc` — Skip generating `ARCHITECTURE.md`.
   - `-f, --format <json|mermaid|both>` — Output format(s) to generate (default: `both`).
   - `--max-depth <n>` — Maximum directory collapse depth when aggregating modules/Mermaid nodes.
   - `--json` — Print machine-readable scan summary metadata to `stdout`.
@@ -202,14 +204,13 @@ Detects **Architecture Drift** by comparing the persisted `.syne/snapshot.json` 
 - **Flags:**
   - `-s, --snapshot <file>` — Path to baseline snapshot (default: `.syne/snapshot.json`).
   - `--json` — Emit structured `DriftReport` JSON to `stdout`.
-  - `--fail-on-drift` — Exit with code `2` when any drift item is detected (for CI gates).
+  - `--fail-on-drift` — Exit with code `1` when any drift item is detected (for CI gates).
 - **Behavior:**
   - Computes deterministic added, removed, and modified entries across `infra`, `routes`, `dataModels`, `moduleGraph`, and `metrics`, classifying each `DriftItem.risk` as `breaking`, `structural`, or `minor`.
   - Returns `status: "clean"` or `status: "drift"`.
 - **Exit Codes:**
-  - `0` — Clean (or drift detected without `--fail-on-drift`).
-  - `1` — Baseline snapshot missing, unreadable, or fails schema validation.
-  - `2` — Drift detected when `--fail-on-drift` is enabled.
+  - `0` — Clean (or non-breaking drift without `--fail-on-drift`).
+  - `1` — Breaking drift detected, any drift with `--fail-on-drift`, missing snapshot, or runtime error.
 
 ### 3.3 `syne check [path]`
 Evaluates built-in and custom architecture rules against `.syne/snapshot.json` (or a live scan when `--live` is passed).
@@ -219,7 +220,7 @@ Evaluates built-in and custom architecture rules against `.syne/snapshot.json` (
   - `-s, --snapshot <file>` — Snapshot file to evaluate (default: `.syne/snapshot.json`).
   - `--live` — Run a fresh in-memory scan instead of reading the persisted snapshot file.
   - `--json` — Emit structured `CheckResult` JSON to `stdout`.
-  - `--strict` — Treat `warn`-severity violations as failing checks (exit code `2`).
+  - `--strict` — Treat `warn`-severity violations as failing checks (exit code `1`).
 - **Built-in Rules:**
   - `no-circular-deps` — Flags strongly connected module cycles (`circularDeps > 0`).
   - `no-god-modules` — Flags high-centrality God modules exceeding `maxFanIn` (default: `8`).
@@ -229,20 +230,19 @@ Evaluates built-in and custom architecture rules against `.syne/snapshot.json` (
   - `snapshot-size-budget` — Warns when `.syne/snapshot.json` exceeds `15,360` bytes.
 - **Exit Codes:**
   - `0` — All checks passed (and no warnings when `--strict` is set).
-  - `1` — Invalid config, missing snapshot (without `--live`), or runtime error.
-  - `2` — One or more `error` violations (or `warn` violations under `--strict`).
+  - `1` — One or more `error` violations (or `warn` violations under `--strict`), invalid config, or runtime error.
 
-### 3.4 `syne context <target>`
+### 3.4 `syne context <target> [path]`
 Extracts a focused, token-budgeted architectural context slice for AI agents directly from `.syne/snapshot.json` without rescanning the codebase.
 
 - **Arguments & Flags:**
-  - `<target>` — Module ID/path, route path (e.g. `/api/orders`), data model name (e.g. `Order`), or infra service ID/name.
+  - `<target>` — Module ID/path, source file name/stem, route path (e.g. `/api/orders`), data model name (e.g. `Order`), or infra service ID/name.
   - `-s, --snapshot <file>` — Snapshot file to query (default: `.syne/snapshot.json`).
   - `-d, --depth <n>` — BFS neighborhood hop radius (default: `1`, clamped to max `3`).
   - `-f, --format <markdown|json>` — Output format (default: `markdown`).
-  - `--max-tokens <n>` — Approximate token ceiling for the rendered context bundle (default: `1500`).
+  - `--max-tokens <n>` — Approximate token ceiling for the rendered context bundle (default: `800`).
 - **Behavior:**
-  - Resolves `<target>` deterministically against nodes, routes, models, and services.
+  - Resolves `<target>` deterministically against nodes, routes, models, services, and file stems.
   - Collects N-hop incoming/outgoing dependencies, attached routes, referenced data models, and connected infra services.
   - Renders a focused mini Mermaid diagram plus compact structured markdown/JSON constrained to `--max-tokens`.
 - **Exit Codes:**
