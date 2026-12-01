@@ -1,0 +1,215 @@
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  SNAPSHOT_SCHEMA_VERSION,
+  detectCycles,
+  evaluateRules,
+  parseSnapshot,
+  scanRepository,
+  serializeSnapshot,
+  type ModuleGraph,
+  type Snapshot,
+} from '../src/index.js';
+
+const tempDirs: string[] = [];
+
+async function makeTempRepo(): Promise<string> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'syne-graph-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+function makeGraph(
+  nodeDefs: Array<{ id: string; layer?: Snapshot['moduleGraph']['nodes'][number]['layer']; fanIn?: number; fanOut?: number }>,
+  edges: Array<{ from: string; to: string }>,
+): ModuleGraph {
+  return {
+    granularity: 'module',
+    collapsedDepth: 2,
+    nodes: nodeDefs.map((n) => ({
+      id: n.id,
+      path: n.id,
+      layer: n.layer ?? 'domain',
+      files: 1,
+      fanIn: n.fanIn ?? 0,
+      fanOut: n.fanOut ?? 0,
+    })),
+    edges: edges.map((e) => ({ from: e.from, to: e.to, kind: 'import', weight: 1 })),
+  };
+}
+
+describe('scanRepository determinism', () => {
+  it('produces byte-identical serialized snapshot JSON across consecutive runs', async () => {
+    const root = await makeTempRepo();
+    await mkdir(path.join(root, 'src/api'), { recursive: true });
+    await mkdir(path.join(root, 'src/domain'), { recursive: true });
+    await mkdir(path.join(root, 'src/db'), { recursive: true });
+    await mkdir(path.join(root, 'prisma'), { recursive: true });
+
+    await writeFile(
+      path.join(root, 'package.json'),
+      JSON.stringify({ name: 'det-app', dependencies: { express: '^4.21.0' } }),
+    );
+    await writeFile(
+      path.join(root, 'docker-compose.yml'),
+      'services:\n  db:\n    image: postgres:16\n    ports: ["5432:5432"]\n',
+    );
+    await writeFile(path.join(root, '.env.example'), 'DATABASE_URL=postgres://localhost/db\n');
+    await writeFile(
+      path.join(root, 'prisma/schema.prisma'),
+      'model User {\n  id String @id\n}\n',
+    );
+    await writeFile(
+      path.join(root, 'src/db/repo.ts'),
+      'export const findUsers = () => [];\n',
+    );
+    await writeFile(
+      path.join(root, 'src/domain/users.ts'),
+      "import { findUsers } from '../db/repo.js';\nexport const getUsers = () => findUsers();\n",
+    );
+    await writeFile(
+      path.join(root, 'src/api/users.ts'),
+      [
+        "import { Router } from 'express';",
+        "import { getUsers } from '../domain/users.js';",
+        'const router = Router();',
+        'router.get("/users", getUsers);',
+      ].join('\n'),
+    );
+
+    const snapA = await scanRepository(root);
+    const snapB = await scanRepository(root);
+
+    const jsonA = serializeSnapshot(snapA);
+    const jsonB = serializeSnapshot(snapB);
+
+    expect(jsonA).toBe(jsonB);
+    expect(parseSnapshot(JSON.parse(jsonA))).toEqual(snapA);
+    expect(snapA.meta.name).toBe('det-app');
+    expect(snapA.infra.services).toHaveLength(1);
+    expect(snapA.routes).toHaveLength(1);
+    expect(snapA.dataModels).toHaveLength(1);
+    expect(snapA.metrics.circularDeps).toBe(0);
+  });
+});
+
+describe('detectCycles (Tarjan SCC)', () => {
+  it('returns empty array for an acyclic graph', () => {
+    const graph = makeGraph(
+      [{ id: 'api' }, { id: 'domain' }, { id: 'data' }],
+      [
+        { from: 'api', to: 'domain' },
+        { from: 'domain', to: 'data' },
+      ],
+    );
+    expect(detectCycles(graph)).toEqual([]);
+  });
+
+  it('detects 2-node and 3-node strongly connected cycles cleanly', () => {
+    const graph = makeGraph(
+      [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }, { id: 'e' }, { id: 'leaf' }],
+      [
+        { from: 'a', to: 'b' },
+        { from: 'b', to: 'c' },
+        { from: 'c', to: 'a' },
+        { from: 'd', to: 'e' },
+        { from: 'e', to: 'd' },
+        { from: 'e', to: 'leaf' },
+      ],
+    );
+
+    expect(detectCycles(graph)).toEqual([
+      { nodes: ['a', 'b', 'c'] },
+      { nodes: ['d', 'e'] },
+    ]);
+  });
+});
+
+describe('evaluateRules', () => {
+  function wrapGraph(graph: ModuleGraph): Snapshot {
+    return {
+      schemaVersion: SNAPSHOT_SCHEMA_VERSION,
+      meta: { name: 'rules-test', languages: ['typescript'], frameworks: [] },
+      infra: { services: [], envKeys: [], externalDeps: [] },
+      routes: [],
+      dataModels: [],
+      moduleGraph: graph,
+      metrics: {
+        filesScanned: graph.nodes.length,
+        modules: graph.nodes.length,
+        routes: 0,
+        models: 0,
+        services: 0,
+        edges: graph.edges.length,
+        circularDeps: 0,
+        orphanModules: 0,
+        maxFanIn: 0,
+        maxFanOut: 0,
+      },
+    };
+  }
+
+  it('passes cleanly when no cycles, god modules, or boundary violations exist', () => {
+    const snapshot = wrapGraph(
+      makeGraph(
+        [
+          { id: 'src/ui', layer: 'ui', fanOut: 1 },
+          { id: 'src/api', layer: 'api', fanIn: 1, fanOut: 1 },
+          { id: 'src/domain', layer: 'domain', fanIn: 1, fanOut: 1 },
+          { id: 'src/db', layer: 'data', fanIn: 1 },
+        ],
+        [
+          { from: 'src/ui', to: 'src/api' },
+          { from: 'src/api', to: 'src/domain' },
+          { from: 'src/domain', to: 'src/db' },
+        ],
+      ),
+    );
+
+    const result = evaluateRules(snapshot);
+    expect(result.passed).toBe(true);
+    expect(result.issues).toEqual([]);
+    expect(result.counts).toEqual({ errors: 0, warnings: 0 });
+  });
+
+  it('detects circular dependencies, God modules, and UI -> data boundary violations', () => {
+    const snapshot = wrapGraph(
+      makeGraph(
+        [
+          { id: 'src/ui', layer: 'ui' },
+          { id: 'src/db', layer: 'data' },
+          { id: 'src/a', layer: 'domain' },
+          { id: 'src/b', layer: 'domain' },
+          { id: 'src/c', layer: 'domain' },
+        ],
+        [
+          { from: 'src/ui', to: 'src/db' },
+          { from: 'src/a', to: 'src/db' },
+          { from: 'src/b', to: 'src/db' },
+          { from: 'src/c', to: 'src/db' },
+          { from: 'src/a', to: 'src/b' },
+          { from: 'src/b', to: 'src/a' },
+        ],
+      ),
+    );
+
+    const result = evaluateRules(snapshot, { maxFanIn: 3 });
+
+    expect(result.passed).toBe(false);
+    expect(result.counts).toEqual({ errors: 2, warnings: 1 });
+    expect(result.issues.map((i) => i.ruleId)).toEqual([
+      'layer-boundaries',
+      'no-circular-deps',
+      'no-god-modules',
+    ]);
+    expect(result.issues[0]?.targets).toEqual(['src/ui', 'src/db']);
+    expect(result.issues[1]?.targets).toEqual(['src/a', 'src/b']);
+    expect(result.issues[2]?.targets).toEqual(['src/db']);
+  });
+});

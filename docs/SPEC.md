@@ -6,12 +6,12 @@
 
 ### v0.1 Scope Guard
 - **Included:**
-  - Local static scanners for **TypeScript / JavaScript** repositories plus declarative config and schema files (`docker-compose*.yml`, `.env.example`, `package.json`, `tsconfig.json`, Prisma, Drizzle, SQL).
+  - Local static scanners for **TypeScript / JavaScript** and **Python** (FastAPI routes & module imports) repositories plus declarative config and schema files (`docker-compose*.yml`, `Dockerfile`, `.env.example`, `package.json`, `tsconfig.json`, `requirements.txt`, `pyproject.toml`, Prisma, SQL).
   - Deterministic snapshot serialization, drift diffing, rule evaluation, anti-clutter Mermaid rendering, terminal summaries, and sub-graph context extraction.
 - **Excluded in v0.1:**
   - No web UI, HTTP server, or interactive browser dashboard.
   - No LLM API calls (OpenAI, Gemini, etc.), prompts, or network requests inside the CLI.
-  - No multi-language AST/parser support beyond TypeScript/JavaScript (Python, Go, Java, Rust, etc. are out of scope for v0.1).
+  - No multi-language AST/parser support beyond TypeScript/JavaScript and Python (Go, Java, Rust, etc. are out of scope for v0.1).
   - No usage telemetry or background daemons.
   - No heavy compiler/AST frameworks (such as `ts-morph` or full `typescript` program typechecking).
 
@@ -204,7 +204,7 @@ Detects **Architecture Drift** by comparing the persisted `.syne/snapshot.json` 
   - `--json` — Emit structured `DriftReport` JSON to `stdout`.
   - `--fail-on-drift` — Exit with code `2` when any drift item is detected (for CI gates).
 - **Behavior:**
-  - Computes deterministic added, removed, and modified entries across `infra`, `routes`, `dataModels`, `moduleGraph`, and `metrics`.
+  - Computes deterministic added, removed, and modified entries across `infra`, `routes`, `dataModels`, `moduleGraph`, and `metrics`, classifying each `DriftItem.risk` as `breaking`, `structural`, or `minor`.
   - Returns `status: "clean"` or `status: "drift"`.
 - **Exit Codes:**
   - `0` — Clean (or drift detected without `--fail-on-drift`).
@@ -222,7 +222,8 @@ Evaluates built-in and custom architecture rules against `.syne/snapshot.json` (
   - `--strict` — Treat `warn`-severity violations as failing checks (exit code `2`).
 - **Built-in Rules:**
   - `no-circular-deps` — Flags strongly connected module cycles (`circularDeps > 0`).
-  - `layer-boundaries` — Enforces directional layer rules (e.g., `domain` must not depend on `ui`, `data` must not depend on `api`).
+  - `no-god-modules` — Flags high-centrality God modules exceeding `maxFanIn` (default: `8`).
+  - `layer-boundaries` — Enforces directional layer rules (e.g., `ui` must not import `data`/`infra`, `domain` must not import `ui`/`api`, `data` must not import `ui`/`api`).
   - `max-fan-out` — Flags modules exceeding the configured fan-out threshold.
   - `no-orphan-modules` — Flags isolated modules (`fanIn === 0 && fanOut === 0`) outside designated entrypoints.
   - `snapshot-size-budget` — Warns when `.syne/snapshot.json` exceeds `15,360` bytes.
@@ -320,10 +321,11 @@ syne/
 │   ├── schema/
 │   │   └── snapshot.ts         # Zod schemas, TS types, deterministic canonicalizer
 │   ├── scanners/
-│   │   ├── infra.ts            # Compose, package.json, .env.example (keys only)
-│   │   ├── routes.ts           # HTTP/WS endpoint discovery
-│   │   ├── schema.ts           # Prisma / Drizzle / SQL model extraction
-│   │   └── imports.ts          # Lightweight JS/TS import & alias extractor
+│   │   ├── files.ts            # File discovery, safe reads, comment strippers, module paths
+│   │   ├── infra.ts            # Compose, Dockerfile, package.json, .env.example (keys only)
+│   │   ├── routes.ts           # Next.js App Router, Express, FastAPI endpoint discovery
+│   │   ├── schema.ts           # Prisma & SQL model extraction
+│   │   └── imports.ts          # Lightweight TS/JS & Python import/alias extractor
 │   ├── core/
 │   │   ├── graph.ts            # Module aggregation, Tarjan SCC cycles, N-hop context
 │   │   ├── drift.ts            # Snapshot-vs-live diffing engine

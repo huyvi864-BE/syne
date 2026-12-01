@@ -1,4 +1,5 @@
 export * from './schema/snapshot.js';
+export * from './scanners/files.js';
 export * from './scanners/infra.js';
 export * from './scanners/routes.js';
 export * from './scanners/schema.js';
