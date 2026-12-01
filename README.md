@@ -2,6 +2,7 @@
 
 **Sync real codebase architecture into deterministic AI snapshots, anti-clutter Mermaid maps, and CI drift gates — locally in milliseconds.**
 
+[![npm version](https://img.shields.io/npm/v/syne-cli.svg)](https://www.npmjs.com/package/syne-cli)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Node.js >= 20](https://img.shields.io/badge/node-%3E%3D20.0.0-brightgreen.svg)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-ESM-3178c6.svg)](https://www.typescriptlang.org/)
@@ -11,14 +12,14 @@
 
 ## Live Demo & Real Output
 
-> _15s terminal recording slot: `docs/assets/demo.gif` (drop in a VHS/asciinema GIF showing `npx syne scan` → `npx syne check` → `npx syne context`)_
+![syne-cli terminal demo](https://raw.githubusercontent.com/huyvi864-BE/syne/main/docs/assets/demo.gif)
 
-Real output captured locally on **`syne`** (`20` TypeScript files) and **`examples/fastapi-docker`** (`Python + FastAPI + Docker + SQL`):
+Real output captured locally on **`syne-cli`** (`20` TypeScript files) and **`examples/fastapi-docker`** (`Python + FastAPI + Docker + SQL`):
 
 ```text
-$ npx syne scan .
+$ npx syne-cli scan .
 
-  ◆ syne scan  syne (typescript)
+  ◆ syne scan  syne-cli (typescript)
   ──────────────────────────────────────────────────────────
   Scan Time   : 48ms
   Snapshot    : 2.64 KB / 15.00 KB budget
@@ -37,7 +38,7 @@ $ npx syne scan .
 ```
 
 ```text
-$ npx syne check examples/fastapi-docker
+$ npx syne-cli check examples/fastapi-docker
 
   ◆ syne check  FAILED (fastapi-docker)
   ──────────────────────────────────────────────────────────
@@ -54,9 +55,18 @@ $ npx syne check examples/fastapi-docker
 
 ## Quick Start
 
+Run zero-install via `npx`:
+
 ```bash
-npx syne scan && npx syne check           # Generate .syne/snapshot.json + ARCHITECTURE.md & check rules
-npx syne diff && npx syne context graph   # Gate breaking drift in CI or extract <800-token AI context
+npx syne-cli scan && npx syne-cli check           # Generate .syne/snapshot.json + ARCHITECTURE.md & check rules
+npx syne-cli diff && npx syne-cli context graph   # Gate breaking drift in CI or extract <800-token AI context
+```
+
+Or install globally to invoke the `syne` binary directly:
+
+```bash
+npm install -g syne-cli
+syne scan && syne check
 ```
 
 ---
@@ -75,27 +85,27 @@ npx syne diff && npx syne context graph   # Gate breaking drift in CI or extract
 
 ## Use with AI Coding Agents
 
-`syne` ships an open, zero-lock-in Agent Skill ([`skill/SKILL.md`](./skill/SKILL.md) + [`skill/references/adr-template.md`](./skill/references/adr-template.md)) that teaches AI agents to query `.syne/snapshot.json` and `npx syne context` before blind-grepping your codebase.
+`syne` ships an open, zero-lock-in Agent Skill ([`skill/SKILL.md`](./skill/SKILL.md) + [`skill/references/adr-template.md`](./skill/references/adr-template.md)) that teaches AI agents to query `.syne/snapshot.json` and `npx syne-cli context` before blind-grepping your codebase.
 
-Install the skill into your workspace:
+Install the package as a dev dependency (`npm install -D syne-cli`) and copy the skill into your workspace:
 
 ```bash
 # Antigravity (workspace) or global (~/.gemini/config/skills/syne)
-mkdir -p .agents/skills/syne && cp -r node_modules/syne/skill/* .agents/skills/syne/
+mkdir -p .agents/skills/syne && cp -r node_modules/syne-cli/skill/* .agents/skills/syne/
 
 # Claude Code
-mkdir -p .claude/skills/syne && cp -r node_modules/syne/skill/* .claude/skills/syne/
+mkdir -p .claude/skills/syne && cp -r node_modules/syne-cli/skill/* .claude/skills/syne/
 
 # Codex CLI
-mkdir -p .codex/skills/syne && cp -r node_modules/syne/skill/* .codex/skills/syne/
+mkdir -p .codex/skills/syne && cp -r node_modules/syne-cli/skill/* .codex/skills/syne/
 
 # Cursor (or reference @skill/SKILL.md directly in .cursor/rules/)
-mkdir -p .cursor/skills/syne && cp -r node_modules/syne/skill/* .cursor/skills/syne/
+mkdir -p .cursor/skills/syne && cp -r node_modules/syne-cli/skill/* .cursor/skills/syne/
 ```
 
 Included workflows:
 - **Architecture Audit:** Pinpoints circular SCCs, God modules (`fanIn > 8`), leaky layer boundaries, and over-engineering directly from `.syne/snapshot.json`.
-- **PR Drift Review:** Runs `npx syne diff` before merge and traces blast radius via `npx syne context <target>` for every `breaking` or `structural` change.
+- **PR Drift Review:** Runs `npx syne-cli diff` before merge and traces blast radius via `npx syne-cli context <target>` for every `breaking` or `structural` change.
 - **ADR Generator:** Drafts concise Architecture Decision Records in `docs/adr/` using [`skill/references/adr-template.md`](./skill/references/adr-template.md).
 
 ---

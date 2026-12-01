@@ -27,7 +27,7 @@ import {
   type Snapshot,
 } from './schema/snapshot.js';
 
-const CLI_VERSION = '0.1.0';
+const CLI_VERSION = '0.1.1';
 
 function resolveTargetPath(rootDir: string, targetPath: string): string {
   return path.isAbsolute(targetPath) ? targetPath : path.resolve(rootDir, targetPath);

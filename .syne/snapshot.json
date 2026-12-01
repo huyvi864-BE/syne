@@ -1,7 +1,7 @@
 {
   "schemaVersion": "0.1",
   "meta": {
-    "name": "syne",
+    "name": "syne-cli",
     "languages": [
       "typescript"
     ],
@@ -129,7 +129,7 @@
     ]
   },
   "metrics": {
-    "filesScanned": 20,
+    "filesScanned": 21,
     "modules": 6,
     "routes": 0,
     "models": 0,

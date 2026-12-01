@@ -1,11 +1,11 @@
-# Architecture Map — syne
+# Architecture Map — syne-cli
 
 > Generated deterministically by **syne** v0.1.
 
 | Metric | Value |
 | :--- | :--- |
 | Stack | typescript |
-| Files Scanned | 20 |
+| Files Scanned | 21 |
 | Modules | 6 |
 | Dependencies | 9 |
 | API Routes | 0 |
@@ -18,7 +18,7 @@
 ```mermaid
 flowchart LR
   c_client(["Developer / AI Agent"])
-  subgraph sg_app["Application (syne)"]
+  subgraph sg_app["Application (syne-cli)"]
     c_core["Core / Modules (6 modules)"]
   end
   c_client --> c_core
