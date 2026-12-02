@@ -1,0 +1,18 @@
+{
+  // Monorepo architecture boundaries
+  "layers": {
+    "web": ["apps/web/**"],
+    "ui": ["packages/ui/**"],
+    "db": ["packages/db/**"]
+  },
+  "rules": {
+    "forbiddenImports": [
+      {
+        "from": "ui",
+        "to": "db",
+        "severity": "error",
+        "message": "UI layer (packages/ui) must not import database layer (packages/db) directly"
+      }
+    ]
+  }
+}

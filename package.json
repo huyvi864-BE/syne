@@ -1,6 +1,6 @@
 {
   "name": "syne-cli",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Fast, local-first CLI for extracting codebase architecture, detecting drift, and building token-efficient AI snapshots.",
   "author": "Vi Quang Huy",
   "license": "MIT",

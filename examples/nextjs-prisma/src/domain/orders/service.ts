@@ -1,5 +1,5 @@
-import { db } from '../../db/client.js';
-import { getUserById } from '../users/service.js';
+import { db } from '@/db/client';
+import { getUserById } from '@/domain/users/service';
 
 export async function listOrdersForUser(userId: string) {
   const user = await getUserById(userId);

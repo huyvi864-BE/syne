@@ -5,8 +5,8 @@
 | Metric | Value |
 | :--- | :--- |
 | Stack | typescript, nextjs, prisma, react |
-| Files Scanned | 8 |
-| Modules | 4 |
+| Files Scanned | 11 |
+| Modules | 6 |
 | Dependencies | 6 |
 | API Routes | 4 |
 | Data Models | 3 |
@@ -20,7 +20,7 @@ flowchart LR
   c_client(["Client / Browser"])
   subgraph sg_app["Application (nextjs-prisma-shop)"]
     c_api["API Endpoints (4 routes)"]
-    c_core["Core / Modules (4 modules)"]
+    c_core["Core / Modules (6 modules)"]
   end
   subgraph sg_data["Data, Cache & Messaging"]
     svc_db[("Database (3 models)")]
@@ -40,6 +40,10 @@ flowchart LR
 flowchart LR
   subgraph sg_api["API Layer"]
     m_app_api["app/api (2f)"]
+  end
+  subgraph sg_app["Application Entry"]
+    m_app["app (1f)"]
+    m_app_dashboard["app/dashboard (1f)"]
   end
   subgraph sg_domain["Domain & Core"]
     m_src_domain_orders["src/domain/orders (1f)"]

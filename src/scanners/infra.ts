@@ -27,6 +27,7 @@ export interface InfraScanOptions {
 export interface InfraScanResult {
   meta: SnapshotMeta;
   infra: InfraInfo;
+  entryPoints?: string[];
 }
 
 export interface InfraScanner {
@@ -396,12 +397,60 @@ function addExternalDep(
   }
 }
 
+function collectPackageExportTargets(rawExports: unknown, targets: Set<string>): void {
+  if (typeof rawExports === 'string') {
+    const trimmed = rawExports.trim();
+    if (
+      !trimmed ||
+      trimmed === '.' ||
+      trimmed.startsWith('#') ||
+      trimmed.includes('*') ||
+      trimmed.startsWith('node_modules/') ||
+      trimmed.includes('/node_modules/')
+    ) {
+      return;
+    }
+    const norm = normalizePosixPath(trimmed);
+    if (norm && norm !== '.' && !norm.startsWith('..')) {
+      targets.add(norm);
+    }
+    return;
+  }
+  if (Array.isArray(rawExports)) {
+    for (const item of rawExports) {
+      collectPackageExportTargets(item, targets);
+    }
+    return;
+  }
+  if (typeof rawExports === 'object' && rawExports !== null) {
+    for (const value of Object.values(rawExports)) {
+      collectPackageExportTargets(value, targets);
+    }
+  }
+}
+
+/** Extracts normalized local entry paths declared via package.json bin, main, module, and exports. */
+export function extractPackageJsonEntryFiles(pkgJson: unknown): string[] {
+  if (typeof pkgJson !== 'object' || pkgJson === null || Array.isArray(pkgJson)) {
+    return [];
+  }
+  const pkg = pkgJson as Record<string, unknown>;
+  const targets = new Set<string>();
+
+  collectPackageExportTargets(pkg.main, targets);
+  collectPackageExportTargets(pkg.module, targets);
+  collectPackageExportTargets(pkg.bin, targets);
+  collectPackageExportTargets(pkg.exports, targets);
+
+  return [...targets].sort(compareAscii);
+}
+
 function parsePackageJson(
   content: string,
   isRoot: boolean,
   depMap: Map<string, ExternalDep>,
   frameworks: Set<string>,
-): { name?: string; packageManager?: string } {
+): { name?: string; packageManager?: string; entryPoints?: string[] } {
   let parsed: unknown;
   try {
     parsed = JSON.parse(content);
@@ -429,7 +478,12 @@ function parsePackageJson(
   if (typeof pkg.packageManager === 'string' && pkg.packageManager.trim().length > 0) {
     packageManager = pkg.packageManager.split('@')[0]?.trim();
   }
-  return { name, packageManager };
+  const entryPoints = extractPackageJsonEntryFiles(pkg);
+  return {
+    name,
+    packageManager,
+    ...(entryPoints.length > 0 ? { entryPoints } : {}),
+  };
 }
 
 function parseRequirementsTxt(
@@ -553,6 +607,7 @@ export async function scanInfra(options: InfraScanOptions): Promise<InfraScanRes
 
   let projectName: string | undefined;
   let packageManager: string | undefined;
+  let entryPoints: string[] | undefined;
 
   for (const { relPath, content } of contents) {
     if (content === null) continue;
@@ -570,6 +625,9 @@ export async function scanInfra(options: InfraScanOptions): Promise<InfraScanRes
       if (isRoot) {
         if (info.name) projectName = info.name;
         if (info.packageManager) packageManager = info.packageManager;
+        if (info.entryPoints && info.entryPoints.length > 0) {
+          entryPoints = info.entryPoints;
+        }
       }
     } else if (base === 'requirements.txt') {
       parseRequirementsTxt(content, depMap, frameworks);
@@ -631,5 +689,9 @@ export async function scanInfra(options: InfraScanOptions): Promise<InfraScanRes
     externalDeps: sortedExternalDeps,
   };
 
-  return { meta, infra };
+  return {
+    meta,
+    infra,
+    ...(entryPoints !== undefined ? { entryPoints } : {}),
+  };
 }

@@ -1,4 +1,4 @@
-import { createOrder, listOrdersForUser } from '../../../src/domain/orders/service.js';
+import { createOrder, listOrdersForUser } from '@/domain/orders/service';
 
 export async function GET() {
   return Response.json(await listOrdersForUser('u_1'));

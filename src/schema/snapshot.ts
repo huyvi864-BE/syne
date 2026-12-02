@@ -70,6 +70,11 @@ export const SnapshotMetaSchema = z.object({
   packageManager: z.string().min(1).optional(),
 });
 
+export const WorkspaceEntrySchema = z.object({
+  name: z.string().min(1),
+  path: z.string().min(1),
+});
+
 export const InfraServiceSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -130,6 +135,7 @@ export const ModuleNodeSchema = z.object({
   fanIn: z.number().int().min(0),
   fanOut: z.number().int().min(0),
   domain: z.string().min(1).optional(),
+  entryPoint: z.boolean().optional(),
 });
 
 export const ModuleEdgeSchema = z.object({
@@ -162,6 +168,7 @@ export const MetricsSchema = z.object({
 export const SnapshotSchema = z.object({
   schemaVersion: z.literal(SNAPSHOT_SCHEMA_VERSION),
   meta: SnapshotMetaSchema,
+  workspaces: z.array(WorkspaceEntrySchema).optional(),
   infra: InfraSchema,
   routes: z.array(RouteSchema),
   dataModels: z.array(DataModelSchema),
@@ -180,6 +187,7 @@ export type GraphGranularity = z.infer<typeof GraphGranularitySchema>;
 export type EdgeKind = z.infer<typeof EdgeKindSchema>;
 
 export type SnapshotMeta = z.infer<typeof SnapshotMetaSchema>;
+export type WorkspaceEntry = z.infer<typeof WorkspaceEntrySchema>;
 export type InfraService = z.infer<typeof InfraServiceSchema>;
 export type ExternalDep = z.infer<typeof ExternalDepSchema>;
 export type InfraInfo = z.infer<typeof InfraSchema>;
@@ -291,11 +299,15 @@ export function canonicalizeSnapshot(snapshot: Snapshot): Snapshot {
     );
 
   const nodes = snapshot.moduleGraph.nodes
-    .map((node) => ({
-      ...node,
-      id: normalizePosixPath(node.id),
-      path: normalizePosixPath(node.path),
-    }))
+    .map((node) => {
+      const { entryPoint, ...rest } = node;
+      return {
+        ...rest,
+        id: normalizePosixPath(node.id),
+        path: normalizePosixPath(node.path),
+        ...(entryPoint ? { entryPoint: true } : {}),
+      };
+    })
     .sort((a, b) =>
       compareTuples([
         [a.id, b.id],
@@ -317,6 +329,18 @@ export function canonicalizeSnapshot(snapshot: Snapshot): Snapshot {
       ]),
     );
 
+  const workspaces = snapshot.workspaces
+    ?.map((ws) => ({
+      name: ws.name.trim(),
+      path: normalizePosixPath(ws.path),
+    }))
+    .sort((a, b) =>
+      compareTuples([
+        [a.name, b.name],
+        [a.path, b.path],
+      ]),
+    );
+
   return {
     schemaVersion: snapshot.schemaVersion,
     meta: {
@@ -324,6 +348,7 @@ export function canonicalizeSnapshot(snapshot: Snapshot): Snapshot {
       languages: dedupeSortedStrings(snapshot.meta.languages),
       frameworks: dedupeSortedStrings(snapshot.meta.frameworks),
     },
+    ...(workspaces && workspaces.length > 0 ? { workspaces } : {}),
     infra: {
       services,
       envKeys: dedupeSortedStrings(snapshot.infra.envKeys),

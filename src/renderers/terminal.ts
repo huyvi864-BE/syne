@@ -17,6 +17,7 @@ export interface TerminalRenderOptions {
 export interface ScanSummaryInput {
   snapshot: Snapshot;
   snapshotBytes: number;
+  maxSnapshotBytes?: number;
   durationMs: number;
   outDir: string;
   snapshotPath?: string;
@@ -46,6 +47,7 @@ export function computeHealthScore(
   let score = 100;
   score -= Math.min(60, countByRule('no-circular-deps') * 20);
   score -= Math.min(36, countByRule('layer-boundaries') * 12);
+  score -= Math.min(36, countByRule('forbidden-imports') * 12);
   score -= Math.min(24, countByRule('no-god-modules') * 6);
   score -= Math.min(16, countByRule('max-fan-out') * 4);
   score -= Math.min(10, countByRule('no-orphan-modules') * 2);
@@ -132,7 +134,7 @@ export function formatScanSummary(
   const c = getColors(options);
   const { meta, metrics } = input.snapshot;
   const kb = (input.snapshotBytes / 1024).toFixed(2);
-  const budgetKb = (SNAPSHOT_SIZE_BUDGET_BYTES / 1024).toFixed(2);
+  const budgetKb = ((input.maxSnapshotBytes ?? SNAPSHOT_SIZE_BUDGET_BYTES) / 1024).toFixed(2);
   const stack = [...meta.languages, ...meta.frameworks].join(', ') || 'none';
   const durationStr = `${Math.round(input.durationMs)}ms`;
 

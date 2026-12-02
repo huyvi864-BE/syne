@@ -157,12 +157,32 @@
     "collapsedDepth": 2,
     "nodes": [
       {
+        "id": "app",
+        "path": "app",
+        "layer": "app",
+        "files": 1,
+        "fanIn": 0,
+        "fanOut": 0,
+        "entryPoint": true
+      },
+      {
         "id": "app/api",
         "path": "app/api",
         "layer": "api",
         "files": 2,
         "fanIn": 0,
-        "fanOut": 2
+        "fanOut": 2,
+        "entryPoint": true
+      },
+      {
+        "id": "app/dashboard",
+        "path": "app/dashboard",
+        "layer": "app",
+        "files": 1,
+        "fanIn": 0,
+        "fanOut": 0,
+        "domain": "dashboard",
+        "entryPoint": true
       },
       {
         "id": "src/db",
@@ -231,8 +251,8 @@
     ]
   },
   "metrics": {
-    "filesScanned": 8,
-    "modules": 4,
+    "filesScanned": 11,
+    "modules": 6,
     "routes": 4,
     "models": 3,
     "services": 0,

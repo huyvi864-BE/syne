@@ -1,4 +1,4 @@
-import { getUserWithOrders } from '../../../../src/domain/users/service.js';
+import { getUserWithOrders } from '@/domain/users/service';
 
 export async function GET() {
   return Response.json(await getUserWithOrders('u_1'));

@@ -1,0 +1,16 @@
+{
+  // Next.js App Router TypeScript config (JSONC testbed)
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["dom", "dom.iterable", "esnext"],
+    "strict": true,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "baseUrl": ".",
+    /* Path alias using glob star inside string literal */
+    "paths": {
+      "@/*": ["./src/*"],
+    },
+  },
+  "include": ["**/*.ts", "**/*.tsx"],
+}

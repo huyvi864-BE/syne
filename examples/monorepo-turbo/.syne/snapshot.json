@@ -1,0 +1,111 @@
+{
+  "schemaVersion": "0.1",
+  "meta": {
+    "name": "monorepo-turbo-demo",
+    "languages": [
+      "typescript"
+    ],
+    "frameworks": [
+      "nextjs",
+      "react"
+    ]
+  },
+  "workspaces": [
+    {
+      "name": "@acme/db",
+      "path": "packages/db"
+    },
+    {
+      "name": "@acme/ui",
+      "path": "packages/ui"
+    },
+    {
+      "name": "@acme/web",
+      "path": "apps/web"
+    }
+  ],
+  "infra": {
+    "services": [],
+    "envKeys": [],
+    "externalDeps": [
+      {
+        "name": "next",
+        "category": "framework",
+        "version": "^15.1.0"
+      },
+      {
+        "name": "react",
+        "category": "framework",
+        "version": "^19.0.0"
+      }
+    ]
+  },
+  "routes": [],
+  "dataModels": [],
+  "moduleGraph": {
+    "granularity": "module",
+    "collapsedDepth": 2,
+    "nodes": [
+      {
+        "id": "apps/web",
+        "path": "apps/web",
+        "layer": "app",
+        "files": 3,
+        "fanIn": 0,
+        "fanOut": 2,
+        "domain": "web",
+        "entryPoint": true
+      },
+      {
+        "id": "packages/db",
+        "path": "packages/db",
+        "layer": "data",
+        "files": 2,
+        "fanIn": 2,
+        "fanOut": 0,
+        "entryPoint": true
+      },
+      {
+        "id": "packages/ui",
+        "path": "packages/ui",
+        "layer": "ui",
+        "files": 3,
+        "fanIn": 1,
+        "fanOut": 1,
+        "entryPoint": true
+      }
+    ],
+    "edges": [
+      {
+        "from": "apps/web",
+        "to": "packages/db",
+        "kind": "import",
+        "weight": 1
+      },
+      {
+        "from": "apps/web",
+        "to": "packages/ui",
+        "kind": "import",
+        "weight": 1
+      },
+      {
+        "from": "packages/ui",
+        "to": "packages/db",
+        "kind": "import",
+        "weight": 1
+      }
+    ]
+  },
+  "metrics": {
+    "filesScanned": 17,
+    "modules": 3,
+    "routes": 0,
+    "models": 0,
+    "services": 0,
+    "edges": 3,
+    "circularDeps": 0,
+    "orphanModules": 0,
+    "maxFanIn": 2,
+    "maxFanOut": 2
+  }
+}

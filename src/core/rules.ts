@@ -1,11 +1,20 @@
+import path from 'node:path';
+import { matchesLayerPattern, type ForbiddenImportRule } from '../config/load.js';
 import {
   SNAPSHOT_SIZE_BUDGET_BYTES,
   compareAscii,
+  normalizePosixPath,
   serializeSnapshot,
   type ArchitectureLayer,
+  type GraphGranularity,
+  type ModuleNode,
   type Snapshot,
 } from '../schema/snapshot.js';
+import { deriveModuleId } from '../scanners/files.js';
+import { extractPackageJsonEntryFiles } from '../scanners/infra.js';
 import { detectCycles } from './graph.js';
+
+export { extractPackageJsonEntryFiles };
 
 export type RuleSeverity = 'error' | 'warn';
 
@@ -15,7 +24,8 @@ export type RuleId =
   | 'layer-boundaries'
   | 'max-fan-out'
   | 'no-orphan-modules'
-  | 'snapshot-size-budget';
+  | 'snapshot-size-budget'
+  | 'forbidden-imports';
 
 export interface LayerBoundaryRule {
   from: ArchitectureLayer;
@@ -29,6 +39,11 @@ export interface RulesConfig {
   allowOrphans?: string[];
   layerBoundaries?: LayerBoundaryRule[];
   severities?: Partial<Record<RuleId, RuleSeverity>>;
+  layers?: Record<string, string[]>;
+  forbiddenImports?: ForbiddenImportRule[];
+  moduleFiles?: Record<string, readonly string[]>;
+  packageJson?: Record<string, unknown>;
+  packageEntryPaths?: readonly string[];
 }
 
 export interface RuleIssue {
@@ -66,21 +81,208 @@ export const DEFAULT_RULES_CONFIG: Required<
 const DEFAULT_RULE_SEVERITIES: Record<RuleId, RuleSeverity> = {
   'no-circular-deps': 'error',
   'layer-boundaries': 'error',
+  'forbidden-imports': 'error',
   'no-god-modules': 'warn',
   'max-fan-out': 'warn',
   'no-orphan-modules': 'warn',
   'snapshot-size-budget': 'warn',
 };
 
-const DEFAULT_ENTRYPOINT_IDS = new Set([
+const FALLBACK_ENTRYPOINT_IDS = new Set([
   'root',
-  'src',
-  'app',
   'cli',
   'main',
   'index',
   'server',
 ]);
+
+const UNAMBIGUOUS_ENTRYPOINT_BASENAME_RE =
+  /^(?:main|server|cli|entry(?:\.client|\.server)?)\.(?:[cm]?[jt]sx?|py)$/i;
+const ROOT_ENTRYPOINT_BASENAME_RE =
+  /^(?:index|app)\.(?:[cm]?[jt]sx?|py)$/i;
+const ROOT_ENTRYPOINT_DIR_RE =
+  /^(?:\.|src|app|lib|server|client|web|api|backend|frontend|bin|cmd|pages|(?:src\/)?pages(?:\/.+)?|(?:packages|apps|services)\/[^/]+(?:\/(?:src|app|lib))?)$/i;
+const PYTHON_ENTRY_BASENAME_RE = /^(?:wsgi|asgi|manage|__main__)\.py$/i;
+const FRAMEWORK_CONVENTION_BASENAME_RE =
+  /^(?:page|layout|route|loading|error|global-error|not-found|template|default|middleware|instrumentation|_app|_document|robots|sitemap|manifest)\.(?:[cm]?[jt]sx?)$/i;
+
+const CONFIG_BASENAME_RE =
+  /^(?:.+\.config\.[^.]+|\.[a-z0-9._-]+rc\.[cm]?[jt]s)$/i;
+const DTS_BASENAME_RE = /\.d\.[cm]?ts$/i;
+const TEST_BASENAME_RE = /^.+\.(?:test|spec)\.[^.]+$/i;
+const PYTHON_TEST_BASENAME_RE = /^(?:test_.+|.+_test)\.py$/i;
+
+/** Returns true when filePath is a standard runtime entry point or framework convention file. */
+export function isEntryPointOrConventionFile(filePath: string): boolean {
+  const norm = normalizePosixPath(filePath);
+  const base = path.posix.basename(norm);
+  const dir = path.posix.dirname(norm);
+  return (
+    UNAMBIGUOUS_ENTRYPOINT_BASENAME_RE.test(base) ||
+    PYTHON_ENTRY_BASENAME_RE.test(base) ||
+    FRAMEWORK_CONVENTION_BASENAME_RE.test(base) ||
+    (ROOT_ENTRYPOINT_BASENAME_RE.test(base) && ROOT_ENTRYPOINT_DIR_RE.test(dir))
+  );
+}
+
+/** Returns true when filePath is purely configuration, ambient types, or automated tests. */
+export function isConfigTypeOrTestFile(filePath: string): boolean {
+  const norm = normalizePosixPath(filePath);
+  if (/(?:^|\/)__tests__(?:\/|$)/i.test(norm)) {
+    return true;
+  }
+  const base = path.posix.basename(norm);
+  return (
+    DTS_BASENAME_RE.test(base) ||
+    CONFIG_BASENAME_RE.test(base) ||
+    TEST_BASENAME_RE.test(base) ||
+    PYTHON_TEST_BASENAME_RE.test(base)
+  );
+}
+
+function expandCandidateExtensions(candidate: string): string[] {
+  const norm = normalizePosixPath(candidate);
+  const out = [norm];
+  const dtsMatch = /^(.*)\.d\.[cm]?ts$/i.exec(norm);
+  if (dtsMatch?.[1]) {
+    const stem = dtsMatch[1];
+    out.push(`${stem}.ts`, `${stem}.tsx`, `${stem}.mts`, `${stem}.cts`, `${stem}.js`, `${stem}.jsx`);
+    return out;
+  }
+
+  const ext = path.posix.extname(norm).toLowerCase();
+  if (ext === '.js' || ext === '.jsx' || ext === '.mjs' || ext === '.cjs') {
+    const stem = norm.slice(0, -ext.length);
+    out.push(
+      `${stem}.ts`,
+      `${stem}.tsx`,
+      `${stem}.mts`,
+      `${stem}.cts`,
+      `${stem}.js`,
+      `${stem}.jsx`,
+      `${stem}.mjs`,
+      `${stem}.cjs`,
+    );
+    return out;
+  }
+
+  if (!ext) {
+    out.push(
+      `${norm}.ts`,
+      `${norm}.tsx`,
+      `${norm}.js`,
+      `${norm}.jsx`,
+      `${norm}/index.ts`,
+      `${norm}/index.js`,
+    );
+  }
+  return out;
+}
+
+/** Resolves package.json bin/main/module/exports entry paths back to repository module IDs. */
+export function resolvePackageEntryModules(
+  entryPaths: readonly string[],
+  opts: {
+    knownFiles?: ReadonlySet<string>;
+    nodeIds?: ReadonlySet<string>;
+    granularity?: GraphGranularity;
+    maxDepth?: number;
+  },
+): Set<string> {
+  const matched = new Set<string>();
+  if (entryPaths.length === 0) return matched;
+
+  const granularity = opts.granularity ?? 'module';
+  const maxDepth = opts.maxDepth ?? 2;
+  const toModuleId = (file: string): string =>
+    granularity === 'file' ? normalizePosixPath(file) : deriveModuleId(file, maxDepth);
+
+  const hasKnownFiles = Boolean(opts.knownFiles && opts.knownFiles.size > 0);
+
+  for (const rawEntry of entryPaths) {
+    const norm = normalizePosixPath(rawEntry);
+    const candidates = new Set<string>(expandCandidateExtensions(norm));
+
+    const buildMatch = /^(?:dist|build|out|lib)\/(?:(?:esm|cjs|mjs)\/)?(.+)$/i.exec(norm);
+    if (buildMatch?.[1]) {
+      const rel = buildMatch[1];
+      for (const c of expandCandidateExtensions(`src/${rel}`)) candidates.add(c);
+      for (const c of expandCandidateExtensions(rel)) candidates.add(c);
+    }
+
+    if (hasKnownFiles && opts.knownFiles) {
+      for (const candidate of candidates) {
+        if (opts.knownFiles.has(candidate)) {
+          matched.add(toModuleId(candidate));
+        }
+      }
+    } else if (opts.nodeIds && opts.nodeIds.size > 0) {
+      for (const candidate of candidates) {
+        const modId = toModuleId(candidate);
+        if (opts.nodeIds.has(modId)) {
+          matched.add(modId);
+        }
+      }
+    }
+  }
+
+  return matched;
+}
+
+/** Returns true when an isolated module is an expected entry point, route, or config/test module. */
+export function isOrphanExemptModule(params: {
+  nodeId: string;
+  nodePath: string;
+  entryPoint?: boolean;
+  moduleFiles?: readonly string[];
+  routeModules: ReadonlySet<string>;
+  packageEntryModules: ReadonlySet<string>;
+}): boolean {
+  if (params.entryPoint === true) return true;
+  const normId = normalizePosixPath(params.nodeId);
+  if (params.routeModules.has(normId)) return true;
+  if (params.packageEntryModules.has(normId)) return true;
+
+  if (params.moduleFiles && params.moduleFiles.length > 0) {
+    if (params.moduleFiles.some(isEntryPointOrConventionFile)) return true;
+    if (params.moduleFiles.every(isConfigTypeOrTestFile)) return true;
+    return false;
+  }
+
+  const normPath = normalizePosixPath(params.nodePath);
+  if (/(?:^|\/)__tests__(?:\/|$)/i.test(normPath)) {
+    return true;
+  }
+  if (
+    path.posix.extname(normPath).length > 0 &&
+    (isEntryPointOrConventionFile(normPath) || isConfigTypeOrTestFile(normPath))
+  ) {
+    return true;
+  }
+
+  return FALLBACK_ENTRYPOINT_IDS.has(normId);
+}
+
+/** Matches a module node against a custom layer name, built-in layer, or path/glob pattern. */
+export function matchesRuleEndpoint(
+  node: Pick<ModuleNode, 'id' | 'path' | 'layer'>,
+  endpoint: string,
+  customLayers?: Record<string, string[]>,
+): boolean {
+  if (customLayers && Object.hasOwn(customLayers, endpoint)) {
+    const patterns = customLayers[endpoint] ?? [];
+    return patterns.some(
+      (pattern) =>
+        matchesLayerPattern(node.path, pattern) || matchesLayerPattern(node.id, pattern),
+    );
+  }
+
+  return (
+    node.layer === endpoint ||
+    matchesLayerPattern(node.path, endpoint) ||
+    matchesLayerPattern(node.id, endpoint)
+  );
+}
 
 /** Evaluates built-in and custom architecture rules against a snapshot. */
 export function evaluateRules(
@@ -121,43 +323,128 @@ export function evaluateRules(
     });
   }
 
-  // 2. Layer boundary checks.
+  // 2. Custom forbidden-imports rules & built-in layer boundary checks.
   const nodeMap = new Map(snapshot.moduleGraph.nodes.map((node) => [node.id, node]));
-  const disallowMap = new Map<ArchitectureLayer, Set<ArchitectureLayer>>();
-  for (const rule of layerBoundaries) {
-    let set = disallowMap.get(rule.from);
-    if (!set) {
-      set = new Set<ArchitectureLayer>();
-      disallowMap.set(rule.from, set);
-    }
-    for (const targetLayer of rule.disallow) {
-      set.add(targetLayer);
+  const customCoveredEdges = new Set<string>();
+  const seenCustomViolations = new Set<string>();
+  const forbiddenRules = config.forbiddenImports ?? [];
+
+  for (let ruleIdx = 0; ruleIdx < forbiddenRules.length; ruleIdx++) {
+    const rule = forbiddenRules[ruleIdx];
+    if (!rule) continue;
+    for (const edge of snapshot.moduleGraph.edges) {
+      if (edge.kind === 'type' || edge.from === edge.to) continue;
+      const fromNode = nodeMap.get(edge.from);
+      const toNode = nodeMap.get(edge.to);
+      if (!fromNode || !toNode) continue;
+
+      if (
+        !matchesRuleEndpoint(fromNode, rule.from, config.layers) ||
+        !matchesRuleEndpoint(toNode, rule.to, config.layers)
+      ) {
+        continue;
+      }
+
+      customCoveredEdges.add(`${edge.from}\0${edge.to}`);
+      const dedupeKey = `${ruleIdx}\0${edge.from}\0${edge.to}`;
+      if (seenCustomViolations.has(dedupeKey)) continue;
+      seenCustomViolations.add(dedupeKey);
+
+      const severity = rule.severity ?? severityOf('forbidden-imports');
+      const message = rule.message
+        ? `${rule.message} ("${edge.from}" [${rule.from}] -> "${edge.to}" [${rule.to}])`
+        : `Forbidden import: "${edge.from}" (${rule.from}) imports "${edge.to}" (${rule.to})`;
+
+      issues.push({
+        ruleId: 'forbidden-imports',
+        severity,
+        message,
+        targets: [edge.from, edge.to],
+      });
     }
   }
+
+  const matchesBuiltinLayer = (
+    node: Pick<ModuleNode, 'id' | 'path' | 'layer'>,
+    layer: ArchitectureLayer,
+  ): boolean => {
+    if (config.layers && Object.hasOwn(config.layers, layer)) {
+      return matchesRuleEndpoint(node, layer, config.layers);
+    }
+    return node.layer === layer;
+  };
 
   const seenBoundaryEdges = new Set<string>();
   for (const edge of snapshot.moduleGraph.edges) {
     if (edge.kind === 'type') continue;
+    const dedupeKey = `${edge.from}\0${edge.to}`;
+    if (config.layerBoundaries === undefined && customCoveredEdges.has(dedupeKey)) {
+      continue;
+    }
+
     const fromNode = nodeMap.get(edge.from);
     const toNode = nodeMap.get(edge.to);
     if (!fromNode || !toNode) continue;
 
-    const disallowed = disallowMap.get(fromNode.layer);
-    if (!disallowed?.has(toNode.layer)) continue;
+    let violatedFrom: ArchitectureLayer | null = null;
+    let violatedTo: ArchitectureLayer | null = null;
+    for (const rule of layerBoundaries) {
+      if (!matchesBuiltinLayer(fromNode, rule.from)) continue;
+      const matchedTarget = rule.disallow.find((targetLayer) =>
+        matchesBuiltinLayer(toNode, targetLayer),
+      );
+      if (matchedTarget) {
+        violatedFrom = rule.from;
+        violatedTo = matchedTarget;
+        break;
+      }
+    }
+    if (!violatedFrom || !violatedTo) continue;
 
-    const dedupeKey = `${edge.from}\0${edge.to}`;
     if (seenBoundaryEdges.has(dedupeKey)) continue;
     seenBoundaryEdges.add(dedupeKey);
 
     issues.push({
       ruleId: 'layer-boundaries',
       severity: severityOf('layer-boundaries'),
-      message: `Layer boundary violation: "${edge.from}" (${fromNode.layer}) imports "${edge.to}" (${toNode.layer})`,
+      message: `Layer boundary violation: "${edge.from}" (${violatedFrom}) imports "${edge.to}" (${violatedTo})`,
       targets: [edge.from, edge.to],
     });
   }
 
   // 3. God modules (excessive fan-in), high fan-out, and orphan modules.
+  const collapsedDepth = snapshot.moduleGraph.collapsedDepth ?? 2;
+  const granularity = snapshot.moduleGraph.granularity;
+  const routeModules = new Set<string>();
+  for (const route of snapshot.routes) {
+    routeModules.add(normalizePosixPath(route.module));
+    if (route.file) {
+      routeModules.add(
+        granularity === 'file'
+          ? normalizePosixPath(route.file)
+          : deriveModuleId(route.file, collapsedDepth),
+      );
+    }
+  }
+
+  const combinedEntryPaths = [
+    ...(config.packageEntryPaths ?? []),
+    ...(config.packageJson ? extractPackageJsonEntryFiles(config.packageJson) : []),
+  ];
+  const knownFiles = new Set<string>();
+  for (const files of Object.values(config.moduleFiles ?? {})) {
+    for (const file of files) {
+      knownFiles.add(normalizePosixPath(file));
+    }
+  }
+  const nodeIds = new Set(snapshot.moduleGraph.nodes.map((n) => normalizePosixPath(n.id)));
+  const packageEntryModules = resolvePackageEntryModules(combinedEntryPaths, {
+    knownFiles,
+    nodeIds,
+    granularity,
+    maxDepth: collapsedDepth,
+  });
+
   for (const node of snapshot.moduleGraph.nodes) {
     const effectiveFanIn = Math.max(node.fanIn, incomingByNode.get(node.id)?.size ?? 0);
     const effectiveFanOut = Math.max(node.fanOut, outgoingByNode.get(node.id)?.size ?? 0);
@@ -184,7 +471,14 @@ export function evaluateRules(
       effectiveFanIn === 0 &&
       effectiveFanOut === 0 &&
       !allowOrphans.has(node.id) &&
-      !DEFAULT_ENTRYPOINT_IDS.has(node.id)
+      !isOrphanExemptModule({
+        nodeId: node.id,
+        nodePath: node.path,
+        entryPoint: node.entryPoint,
+        moduleFiles: config.moduleFiles?.[node.id],
+        routeModules,
+        packageEntryModules,
+      })
     ) {
       issues.push({
         ruleId: 'no-orphan-modules',

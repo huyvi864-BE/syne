@@ -212,4 +212,93 @@ describe('evaluateRules', () => {
     expect(result.issues[1]?.targets).toEqual(['src/a', 'src/b']);
     expect(result.issues[2]?.targets).toEqual(['src/db']);
   });
+
+  it('exempts entry points, framework conventions, configs/types/tests, and routes from no-orphan-modules while flagging true orphans', async () => {
+    const root = await makeTempRepo();
+    await mkdir(path.join(root, 'src'), { recursive: true });
+    await mkdir(path.join(root, 'app/dashboard'), { recursive: true });
+    await mkdir(path.join(root, 'pages/about'), { recursive: true });
+    await mkdir(path.join(root, 'backend'), { recursive: true });
+    await mkdir(path.join(root, 'configs'), { recursive: true });
+    await mkdir(path.join(root, 'types'), { recursive: true });
+    await mkdir(path.join(root, 'scripts'), { recursive: true });
+    await mkdir(path.join(root, 'src/feat/__tests__'), { recursive: true });
+    await mkdir(path.join(root, 'src/abandoned-feature'), { recursive: true });
+    await mkdir(path.join(root, 'src/dead-barrel'), { recursive: true });
+    await mkdir(path.join(root, 'src/mixed-orphan'), { recursive: true });
+
+    await writeFile(
+      path.join(root, 'package.json'),
+      JSON.stringify({
+        name: 'orphan-test-app',
+        bin: { worker: './dist/scripts/worker.js' },
+        exports: { '.': './dist/index.js' },
+      }),
+    );
+
+    await writeFile(path.join(root, '.eslintrc.js'), 'module.exports = {};\n');
+    await writeFile(path.join(root, 'src/index.ts'), 'export const boot = () => true;\n');
+    await writeFile(path.join(root, 'app/layout.tsx'), 'export default function Layout() { return null; }\n');
+    await writeFile(path.join(root, 'app/dashboard/page.tsx'), 'export default function Page() { return null; }\n');
+    await writeFile(path.join(root, 'pages/_app.tsx'), 'export default function App() { return null; }\n');
+    await writeFile(path.join(root, 'pages/about/index.tsx'), 'export default function About() { return null; }\n');
+    await writeFile(path.join(root, 'backend/wsgi.py'), 'application = object()\n');
+    await writeFile(path.join(root, 'configs/vitest.config.ts'), 'export default {};\n');
+    await writeFile(path.join(root, 'types/env.d.ts'), 'export interface Env { NODE_ENV: string; }\n');
+    await writeFile(path.join(root, 'scripts/worker.ts'), 'export const runWorker = () => 1;\n');
+    await writeFile(path.join(root, 'src/feat/__tests__/feat.spec.ts'), 'export const spec = true;\n');
+    await writeFile(path.join(root, 'src/abandoned-feature/calc.ts'), 'export const unused = () => 42;\n');
+    await writeFile(path.join(root, 'src/dead-barrel/helper.ts'), 'export const helper = () => 1;\n');
+    await writeFile(path.join(root, 'src/dead-barrel/index.ts'), "export { helper } from './helper';\n");
+    await writeFile(path.join(root, 'src/mixed-orphan/dead.ts'), 'export const dead = () => 0;\n');
+    await writeFile(path.join(root, 'src/mixed-orphan/local.config.ts'), 'export const cfg = {};\n');
+
+    const snapshot = await scanRepository(root);
+    const result = evaluateRules(snapshot);
+
+    const orphanTargets = result.issues
+      .filter((i) => i.ruleId === 'no-orphan-modules')
+      .flatMap((i) => i.targets);
+
+    expect(orphanTargets).toEqual(['src/abandoned-feature', 'src/dead-barrel', 'src/mixed-orphan']);
+    expect(snapshot.metrics.orphanModules).toBe(3);
+
+    // Also verify config/type/test-only modules and route modules when evaluated directly without discoverRepoFiles filtering.
+    const synthetic = wrapGraph(
+      makeGraph(
+        [
+          { id: 'src/webhooks', layer: 'api' },
+          { id: 'types/env.d.ts', layer: 'shared' },
+          { id: 'src/feat/__tests__', layer: 'domain' },
+          { id: 'src/config-only', layer: 'infra' },
+          { id: 'src/mixed-config-and-dead', layer: 'domain' },
+          { id: 'src/unused-domain', layer: 'domain' },
+        ],
+        [],
+      ),
+    );
+    synthetic.routes = [
+      {
+        method: 'POST',
+        path: '/webhooks/stripe',
+        module: 'src/webhooks',
+        file: 'src/webhooks/stripe.ts',
+        framework: 'express',
+      },
+    ];
+    const syntheticCheck = evaluateRules(synthetic, {
+      moduleFiles: {
+        'src/config-only': ['src/config-only/vitest.config.ts'],
+        'src/mixed-config-and-dead': [
+          'src/mixed-config-and-dead/local.config.ts',
+          'src/mixed-config-and-dead/dead.ts',
+        ],
+      },
+    });
+    expect(
+      syntheticCheck.issues
+        .filter((i) => i.ruleId === 'no-orphan-modules')
+        .flatMap((i) => i.targets),
+    ).toEqual(['src/mixed-config-and-dead', 'src/unused-domain']);
+  });
 });

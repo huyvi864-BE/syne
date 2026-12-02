@@ -318,6 +318,8 @@ syne/
 ├── src/
 │   ├── cli.ts                  # Commander CLI definition (scan, diff, check, context)
 │   ├── index.ts                # Public library exports
+│   ├── config/
+│   │   └── load.ts             # syne.config.json Zod loader, thresholds, custom layers & glob matcher
 │   ├── schema/
 │   │   └── snapshot.ts         # Zod schemas, TS types, deterministic canonicalizer
 │   ├── scanners/
@@ -325,14 +327,76 @@ syne/
 │   │   ├── infra.ts            # Compose, Dockerfile, package.json, .env.example (keys only)
 │   │   ├── routes.ts           # Next.js App Router, Express, FastAPI endpoint discovery
 │   │   ├── schema.ts           # Prisma & SQL model extraction
+│   │   ├── tsconfig.ts         # JSONC parser, tsconfig/jsconfig extends & alias resolver
+│   │   ├── workspace.ts        # Monorepo discovery (pnpm/npm/yarn) & cross-package resolver
 │   │   └── imports.ts          # Lightweight TS/JS & Python import/alias extractor
 │   ├── core/
 │   │   ├── graph.ts            # Module aggregation, Tarjan SCC cycles, N-hop context
 │   │   ├── drift.ts            # Snapshot-vs-live diffing engine
-│   │   └── rules.ts            # Architecture rule evaluator
+│   │   └── rules.ts            # Architecture & custom forbidden-import rule evaluator
 │   └── renderers/
 │       ├── mermaid.ts          # Anti-clutter Mermaid diagram renderer
 │       └── terminal.ts         # Picocolors CLI & markdown/JSON formatters
 └── tests/
     └── snapshot.test.ts        # Schema validation, determinism, CLI wiring tests
 ```
+
+---
+
+## 7. v0.2 Additions: Monorepo Support & Custom Layer Rules
+
+Starting in **v0.2**, `syne` extends its deterministic single-repo architecture map to support multi-package **monorepos** and declarative **custom layer boundaries** via `syne.config.json`, while preserving zero-config defaults and full backwards compatibility with `schemaVersion: "0.1"` snapshots.
+
+### 7.1 Monorepo Discovery & Cross-Package Resolution
+- **Workspace Discovery (`src/scanners/workspace.ts`):**
+  - Automatically detects monorepos from `pnpm-workspace.yaml` (`packages` list) or root `package.json` `workspaces` (supporting both array syntax and `{ packages: [...] }`, including negated `!` exclusions).
+  - Expands workspace glob patterns via `fast-glob` and builds a deterministic map of internal packages (`name`, POSIX `path`, root `entryFiles`, and `subpathExports`).
+- **Cross-Package & Per-Workspace Alias Resolution (`src/scanners/tsconfig.ts`, `src/scanners/imports.ts`):**
+  - Resolves cross-package imports referencing internal workspace names (e.g. `import { Card } from '@acme/ui'` or `@acme/ui/button`) directly to the target workspace file, emitting cross-package module edges in `moduleGraph.edges`.
+  - Resolves `tsconfig.json` / `jsconfig.json` (`baseUrl`, `paths`, local `extends`) **per workspace**, falling back to the root `tsconfig.json` / `jsconfig.json` when a sub-package defines none — ensuring workspace-local `@/*` aliases resolve accurately without cross-contamination.
+- **Snapshot Representation (`.syne/snapshot.json`):**
+  - When a monorepo is detected, `.syne/snapshot.json` includes an optional top-level `workspaces` array:
+    ```json
+    "workspaces": [
+      { "name": "@acme/db", "path": "packages/db" },
+      { "name": "@acme/ui", "path": "packages/ui" },
+      { "name": "@acme/web", "path": "apps/web" }
+    ]
+    ```
+  - `workspaces` is deterministically sorted by `(name, path)` using ASCII code-point order and **omitted** on single-repo projects so single-repo snapshots remain byte-identical.
+
+### 7.2 `syne.config.json` & Custom Layer Rules (`src/config/load.ts`, `src/core/rules.ts`)
+- **Zero-Config Optional File:** When `syne.config.json` is absent at the repository root, all scanners and built-in rules operate identically to v0.1 defaults. When present, it is parsed via `parseJsonc` and validated with `SyneConfigSchema` (all top-level and nested properties optional):
+  ```json
+  {
+    "ignore": ["**/generated/**"],
+    "thresholds": {
+      "maxFanIn": 8,
+      "maxOut": 10,
+      "snapshotBudgetKb": 15
+    },
+    "layers": {
+      "ui": ["src/components/**", "packages/ui/**"],
+      "db": ["src/db/**", "packages/db/**"]
+    },
+    "rules": {
+      "forbiddenImports": [
+        {
+          "from": "ui",
+          "to": "db",
+          "severity": "error",
+          "message": "UI layer must not import database layer directly"
+        }
+      ],
+      "allowOrphans": []
+    }
+  }
+  ```
+- **Supported Fields:**
+  - `ignore`: additional glob patterns merged into file discovery exclusions.
+  - `thresholds`: overrides `maxFanIn` (`no-god-modules`), `maxOut` / `maxFanOut` (`max-fan-out`), and `snapshotBudgetKb` (`snapshot-size-budget`, converted to bytes via `Math.round(kb * 1024)`).
+  - `layers`: maps custom or built-in architectural layer names to path globs/prefixes (e.g. `packages/ui/**` matches both the directory node `packages/ui` and nested files/modules `packages/ui/src/...`).
+  - `rules.forbiddenImports`: array of `{ from, to, severity?: "error" | "warn", message? }` rules referencing custom `layers` keys, built-in `ArchitectureLayer` names, or direct path globs/prefixes.
+  - `rules.allowOrphans` & `rules.severities`: optional orphan exemptions and severity overrides.
+- **Reporting (`forbidden-imports`):**
+  - Violations emit `ruleId: "forbidden-imports"` (default severity `"error"`) in both `syne check` and `syne scan` rule tables and deduct from the Architecture Health score just like `layer-boundaries`. Edges already covered by a custom `forbiddenImports` rule are not double-reported by default `layer-boundaries`.

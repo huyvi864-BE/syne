@@ -10,6 +10,17 @@ import {
   stripJsComments,
   stripPythonComments,
 } from './files.js';
+import {
+  loadTsConfig,
+  loadTsConfigForDir,
+  resolveTsJsSpecifier,
+  type ResolvedTsConfig,
+} from './tsconfig.js';
+import {
+  discoverWorkspaces,
+  findWorkspaceForFile,
+  type WorkspaceMap,
+} from './workspace.js';
 
 export interface RawImportEdge {
   /** Source file path (POSIX relative to rootDir). */
@@ -32,6 +43,8 @@ export interface ImportScanOptions {
   rootDir: string;
   /** Candidate source file paths (POSIX relative to rootDir). */
   files: readonly string[];
+  /** Optional pre-discovered monorepo workspace map. */
+  workspaceMap?: WorkspaceMap;
 }
 
 export interface ImportScanResult {
@@ -43,66 +56,7 @@ export interface ImportScanner {
   scan(options: ImportScanOptions): Promise<ImportScanResult>;
 }
 
-interface TsPathConfig {
-  baseUrl?: string;
-  paths: Array<{ prefix: string; suffix: string; targets: string[] }>;
-}
-
 const JS_TS_EXTS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']);
-
-const JS_RESOLUTION_EXTS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'];
-
-const JS_TO_TS_EXT_MAP: Record<string, readonly string[]> = {
-  '.js': ['.ts', '.tsx', '.js', '.jsx'],
-  '.jsx': ['.tsx', '.jsx', '.ts', '.js'],
-  '.mjs': ['.mts', '.mjs', '.ts', '.js'],
-  '.cjs': ['.cts', '.cjs', '.ts', '.js'],
-};
-
-const NODE_BUILTINS = new Set([
-  'assert',
-  'async_hooks',
-  'buffer',
-  'child_process',
-  'cluster',
-  'console',
-  'constants',
-  'crypto',
-  'dgram',
-  'diagnostics_channel',
-  'dns',
-  'domain',
-  'events',
-  'fs',
-  'http',
-  'http2',
-  'https',
-  'inspector',
-  'module',
-  'net',
-  'os',
-  'path',
-  'perf_hooks',
-  'process',
-  'punycode',
-  'querystring',
-  'readline',
-  'repl',
-  'stream',
-  'string_decoder',
-  'sys',
-  'timers',
-  'tls',
-  'trace_events',
-  'tty',
-  'url',
-  'util',
-  'v8',
-  'vm',
-  'wasi',
-  'worker_threads',
-  'zlib',
-]);
 
 const PYTHON_STDLIB = new Set([
   'abc',
@@ -163,141 +117,15 @@ const PYTHON_STDLIB = new Set([
   'zipfile',
 ]);
 
-async function loadTsConfigPaths(rootDir: string): Promise<TsPathConfig> {
-  const raw = await readTextFileSafe(rootDir, 'tsconfig.json');
-  if (!raw) return { paths: [] };
-  const withoutComments = stripJsComments(raw);
-  const withoutTrailingCommas = withoutComments.replace(/,\s*([}\]])/g, '$1');
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(withoutTrailingCommas);
-  } catch {
-    return { paths: [] };
-  }
-  if (typeof parsed !== 'object' || parsed === null) return { paths: [] };
-  const compilerOptions = (parsed as Record<string, unknown>).compilerOptions;
-  if (typeof compilerOptions !== 'object' || compilerOptions === null) {
-    return { paths: [] };
-  }
-
-  const co = compilerOptions as Record<string, unknown>;
-  const baseUrl =
-    typeof co.baseUrl === 'string' && co.baseUrl.trim().length > 0
-      ? normalizePosixPath(co.baseUrl.trim())
-      : undefined;
-
-  const paths: TsPathConfig['paths'] = [];
-  if (typeof co.paths === 'object' && co.paths !== null) {
-    for (const [pattern, rawTargets] of Object.entries(co.paths)) {
-      if (!Array.isArray(rawTargets)) continue;
-      const targets = rawTargets.filter((t): t is string => typeof t === 'string' && t.length > 0);
-      if (targets.length === 0) continue;
-      const starIdx = pattern.indexOf('*');
-      if (starIdx >= 0) {
-        paths.push({
-          prefix: pattern.slice(0, starIdx),
-          suffix: pattern.slice(starIdx + 1),
-          targets,
-        });
-      } else {
-        paths.push({ prefix: pattern, suffix: '', targets });
-      }
-    }
-  }
-
-  return { baseUrl, paths };
-}
-
-function tryResolveJsCandidate(candidate: string, fileSet: ReadonlySet<string>): string | null {
-  const norm = normalizePosixPath(candidate);
-  if (fileSet.has(norm)) return norm;
-
-  const ext = path.posix.extname(norm).toLowerCase();
-  if (ext && JS_TO_TS_EXT_MAP[ext]) {
-    const stem = norm.slice(0, -ext.length);
-    for (const mappedExt of JS_TO_TS_EXT_MAP[ext]) {
-      const attempt = `${stem}${mappedExt}`;
-      if (fileSet.has(attempt)) return attempt;
-    }
-  }
-
-  for (const tryExt of JS_RESOLUTION_EXTS) {
-    const attempt = `${norm}${tryExt}`;
-    if (fileSet.has(attempt)) return attempt;
-  }
-
-  for (const tryExt of JS_RESOLUTION_EXTS) {
-    const attempt = `${norm}/index${tryExt}`;
-    if (fileSet.has(attempt)) return attempt;
-  }
-
-  return null;
-}
-
-function resolveJsSpecifier(
-  fromFile: string,
-  specifier: string,
-  fileSet: ReadonlySet<string>,
-  tsConfig: TsPathConfig,
-): { resolvedFile: string | null; isLocalAttempt: boolean; externalPackage: string | null } {
-  if (specifier.startsWith('./') || specifier.startsWith('../')) {
-    const fromDir = path.posix.dirname(fromFile);
-    const joined = fromDir === '.' ? specifier : path.posix.join(fromDir, specifier);
-    return {
-      resolvedFile: tryResolveJsCandidate(joined, fileSet),
-      isLocalAttempt: true,
-      externalPackage: null,
-    };
-  }
-
-  for (const rule of tsConfig.paths) {
-    if (!specifier.startsWith(rule.prefix) || !specifier.endsWith(rule.suffix)) continue;
-    const wildcardValue = specifier.slice(
-      rule.prefix.length,
-      specifier.length - rule.suffix.length,
-    );
-    for (const targetPattern of rule.targets) {
-      const substituted = targetPattern.includes('*')
-        ? targetPattern.replace('*', wildcardValue)
-        : targetPattern;
-      const basePrefix = tsConfig.baseUrl && tsConfig.baseUrl !== '.' ? `${tsConfig.baseUrl}/` : '';
-      const resolved = tryResolveJsCandidate(`${basePrefix}${substituted}`, fileSet);
-      if (resolved) {
-        return { resolvedFile: resolved, isLocalAttempt: true, externalPackage: null };
-      }
-    }
-    return { resolvedFile: null, isLocalAttempt: true, externalPackage: null };
-  }
-
-  if (tsConfig.baseUrl && !specifier.startsWith('@') && !specifier.startsWith('node:')) {
-    const basePrefix = tsConfig.baseUrl === '.' ? '' : `${tsConfig.baseUrl}/`;
-    const resolved = tryResolveJsCandidate(`${basePrefix}${specifier}`, fileSet);
-    if (resolved) {
-      return { resolvedFile: resolved, isLocalAttempt: true, externalPackage: null };
-    }
-  }
-
-  if (specifier.startsWith('node:') || NODE_BUILTINS.has(specifier.split('/')[0] ?? '')) {
-    return { resolvedFile: null, isLocalAttempt: false, externalPackage: null };
-  }
-
-  const pkgName = specifier.startsWith('@')
-    ? specifier.split('/').slice(0, 2).join('/')
-    : (specifier.split('/')[0] ?? specifier);
-
-  return {
-    resolvedFile: null,
-    isLocalAttempt: false,
-    externalPackage: pkgName || null,
-  };
-}
+const IMPORT_CLAUSE_PATTERN =
+  '(?:[A-Za-z_$][\\w$]*(?:\\s*,\\s*(?:\\*\\s+as\\s+[A-Za-z_$][\\w$]*|\\{[^}]*\\}))?|\\*\\s+as\\s+[A-Za-z_$][\\w$]*|\\{[^}]*\\})';
 
 function extractJsImports(
   fromFile: string,
   content: string,
   fileSet: ReadonlySet<string>,
-  tsConfig: TsPathConfig,
+  tsConfig: ResolvedTsConfig,
+  workspaceMap?: WorkspaceMap,
 ): { imports: RawImportEdge[]; externalPackages: string[]; unresolved: string[] } {
   const stripped = stripJsComments(content);
   const edgeMap = new Map<string, RawImportEdge>();
@@ -307,11 +135,12 @@ function extractJsImports(
   const addSpec = (specifier: string, kind: EdgeKind): void => {
     const cleanSpec = specifier.trim();
     if (!cleanSpec) return;
-    const { resolvedFile, isLocalAttempt, externalPackage } = resolveJsSpecifier(
+    const { resolvedFile, isLocalAttempt, externalPackage } = resolveTsJsSpecifier(
       fromFile,
       cleanSpec,
       fileSet,
       tsConfig,
+      workspaceMap,
     );
     if (externalPackage) externalPackages.add(externalPackage);
     if (isLocalAttempt && resolvedFile === null) {
@@ -326,17 +155,24 @@ function extractJsImports(
     });
   };
 
-  const importTypeRe = /\bimport\s+type\b[\s\S]*?\bfrom\s*(['"])([^'"\r\n]+)\1/g;
+  const importTypeRe = new RegExp(
+    `\\bimport\\s+type\\s+${IMPORT_CLAUSE_PATTERN}\\s*from\\s*(['"])([^'"\\r\\n]+)\\1`,
+    'g',
+  );
   for (const m of stripped.matchAll(importTypeRe)) {
     if (m[2]) addSpec(m[2], 'type');
   }
 
-  const exportTypeRe = /\bexport\s+type\b[\s\S]*?\bfrom\s*(['"])([^'"\r\n]+)\1/g;
+  const exportTypeRe =
+    /\bexport\s+type\s+(?:\*(?:\s+as\s+[A-Za-z_$][\w$]*)?|\{[^}]*\})\s*from\s*(['"])([^'"\r\n]+)\1/g;
   for (const m of stripped.matchAll(exportTypeRe)) {
     if (m[2]) addSpec(m[2], 'type');
   }
 
-  const importFromRe = /\bimport\s+(?!type\b)[\s\S]*?\bfrom\s*(['"])([^'"\r\n]+)\1/g;
+  const importFromRe = new RegExp(
+    `\\bimport\\s+(?!type\\b)${IMPORT_CLAUSE_PATTERN}\\s*from\\s*(['"])([^'"\\r\\n]+)\\1`,
+    'g',
+  );
   for (const m of stripped.matchAll(importFromRe)) {
     if (m[2]) addSpec(m[2], 'import');
   }
@@ -557,7 +393,19 @@ export async function scanImports(options: ImportScanOptions): Promise<ImportSca
     return JS_TS_EXTS.has(ext) || ext === '.py';
   });
 
-  const tsConfig = await loadTsConfigPaths(options.rootDir);
+  const workspaceMap = options.workspaceMap ?? (await discoverWorkspaces(options.rootDir));
+  const rootTsConfig = await loadTsConfig(options.rootDir);
+  const tsConfigByWorkspace = new Map<string, ResolvedTsConfig>();
+  if (workspaceMap.isMonorepo) {
+    const loadedConfigs = await mapBounded(workspaceMap.workspaces, 16, async (ws) => ({
+      path: ws.path,
+      config: await loadTsConfigForDir(options.rootDir, ws.path),
+    }));
+    for (const item of loadedConfigs) {
+      tsConfigByWorkspace.set(item.path, item.config);
+    }
+  }
+
   const fileContents = await mapBounded(candidates, 24, async (file) => ({
     file,
     content: await readTextFileSafe(options.rootDir, file),
@@ -569,10 +417,12 @@ export async function scanImports(options: ImportScanOptions): Promise<ImportSca
   for (const { file, content } of fileContents) {
     if (content === null) continue;
     const ext = path.posix.extname(file).toLowerCase();
+    const ws = workspaceMap.isMonorepo ? findWorkspaceForFile(file, workspaceMap) : null;
+    const tsConfig = ws ? (tsConfigByWorkspace.get(ws.path) ?? rootTsConfig) : rootTsConfig;
     const extracted =
       ext === '.py'
         ? extractPythonImports(file, content, fileSet)
-        : extractJsImports(file, content, fileSet, tsConfig);
+        : extractJsImports(file, content, fileSet, tsConfig, workspaceMap);
 
     for (const u of extracted.unresolved) {
       unresolvedSet.add(u);

@@ -1,6 +1,6 @@
-import { db } from '../../db/client.js';
+import { db } from '@/db/client';
 // Intentional circular dependency with src/domain/orders for syne check demo.
-import { listOrdersForUser } from '../orders/service.js';
+import { listOrdersForUser } from '@/domain/orders/service';
 
 export async function getUserById(id: string) {
   return { id, rows: await db.query('SELECT * FROM "User"') };

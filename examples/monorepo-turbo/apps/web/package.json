@@ -1,0 +1,10 @@
+{
+  "name": "@acme/web",
+  "private": true,
+  "dependencies": {
+    "@acme/db": "workspace:*",
+    "@acme/ui": "workspace:*",
+    "next": "^15.1.0",
+    "react": "^19.0.0"
+  }
+}

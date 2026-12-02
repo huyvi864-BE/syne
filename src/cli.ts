@@ -6,6 +6,12 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Command } from 'commander';
 import pc from 'picocolors';
+import {
+  loadSyneConfig,
+  parseSyneConfig,
+  syneConfigToRulesConfig,
+  type SyneConfig,
+} from './config/load.js';
 import { diffSnapshots } from './core/drift.js';
 import { extractContext, scanRepository } from './core/graph.js';
 import { evaluateRules, type RulesConfig } from './core/rules.js';
@@ -20,6 +26,7 @@ import {
   deriveModuleId,
   discoverRepoFiles,
 } from './scanners/files.js';
+import { parseJsonc } from './scanners/tsconfig.js';
 import {
   normalizePosixPath,
   parseSnapshot,
@@ -27,7 +34,7 @@ import {
   type Snapshot,
 } from './schema/snapshot.js';
 
-const CLI_VERSION = '0.1.1';
+const CLI_VERSION = '0.1.2';
 
 function resolveTargetPath(rootDir: string, targetPath: string): string {
   return path.isAbsolute(targetPath) ? targetPath : path.resolve(rootDir, targetPath);
@@ -79,6 +86,54 @@ async function loadRulesConfigIfPresent(configPath: string): Promise<RulesConfig
     }
     throw err;
   }
+}
+
+async function loadCliConfig(
+  rootDir: string,
+  explicitConfigOpt?: string,
+): Promise<{ syneConfig?: SyneConfig; rulesConfig?: RulesConfig }> {
+  if (explicitConfigOpt) {
+    const configPath = resolveTargetPath(rootDir, explicitConfigOpt);
+    let raw: string;
+    try {
+      raw = await readFile(configPath, 'utf8');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+        throw new Error(`Config file not found: ${configPath}`);
+      }
+      throw err;
+    }
+
+    const parsed = parseJsonc<Record<string, unknown>>(raw);
+    const isLegacyRulesShape =
+      parsed !== null &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      ('maxFanIn' in parsed ||
+        'maxFanOut' in parsed ||
+        'maxSnapshotBytes' in parsed ||
+        'layerBoundaries' in parsed ||
+        'allowOrphans' in parsed);
+
+    if (isLegacyRulesShape) {
+      return { rulesConfig: parsed as RulesConfig };
+    }
+
+    const syneConfig = parseSyneConfig(parsed);
+    return { syneConfig, rulesConfig: syneConfigToRulesConfig(syneConfig) };
+  }
+
+  const [loadedSyne, legacyRules] = await Promise.all([
+    loadSyneConfig(rootDir),
+    loadRulesConfigIfPresent(resolveTargetPath(rootDir, '.syne/rules.json')),
+  ]);
+  const syneRules = loadedSyne ? syneConfigToRulesConfig(loadedSyne.config) : undefined;
+  const mergedRules =
+    legacyRules || syneRules ? { ...legacyRules, ...syneRules } : undefined;
+  return {
+    syneConfig: loadedSyne?.config,
+    rulesConfig: mergedRules,
+  };
 }
 
 async function resolveContextWithFileFallback(
@@ -154,6 +209,7 @@ export function createProgram(): Command {
         try {
           const startedAt = performance.now();
           const rootDir = path.resolve(targetPath ?? '.');
+          const { syneConfig, rulesConfig } = await loadCliConfig(rootDir);
           const maxDepth =
             opts.maxDepth !== undefined ? Number.parseInt(opts.maxDepth, 10) : undefined;
           const validMaxDepth =
@@ -162,12 +218,13 @@ export function createProgram(): Command {
               : undefined;
 
           const snapshot = await scanRepository(rootDir, {
+            config: syneConfig,
             graphOptions:
               validMaxDepth !== undefined ? { maxDepth: validMaxDepth } : undefined,
           });
           const snapshotJson = serializeSnapshot(snapshot);
           const snapshotBytes = Buffer.byteLength(snapshotJson, 'utf8');
-          const checkResult = evaluateRules(snapshot, undefined, snapshotBytes);
+          const checkResult = evaluateRules(snapshot, rulesConfig, snapshotBytes);
 
           const { outDir, snapshotPath } = resolveSnapshotOutput(rootDir, opts.out);
           const format = (opts.format ?? 'both').toLowerCase();
@@ -198,6 +255,7 @@ export function createProgram(): Command {
               {
                 snapshot,
                 snapshotBytes,
+                maxSnapshotBytes: rulesConfig?.maxSnapshotBytes,
                 durationMs,
                 outDir,
                 snapshotPath: writeSnapshot ? snapshotPath : undefined,
@@ -238,7 +296,9 @@ export function createProgram(): Command {
             return;
           }
 
+          const { syneConfig } = await loadCliConfig(rootDir);
           const current = await scanRepository(rootDir, {
+            config: syneConfig,
             graphOptions:
               loaded.snapshot.moduleGraph.collapsedDepth !== undefined
                 ? { maxDepth: loaded.snapshot.moduleGraph.collapsedDepth }
@@ -260,7 +320,7 @@ export function createProgram(): Command {
   program
     .command('check [path]')
     .description('Evaluate architecture rules against snapshot or live codebase')
-    .option('-c, --config <file>', 'Rules config file path', '.syne/rules.json')
+    .option('-c, --config <file>', 'Config file path (defaults to syne.config.json / .syne/rules.json)')
     .option('-s, --snapshot <file>', 'Snapshot file path', '.syne/snapshot.json')
     .option('--live', 'Run a live in-memory scan instead of reading persisted snapshot')
     .option('--json', 'Print structured check result as JSON')
@@ -269,7 +329,7 @@ export function createProgram(): Command {
       async (
         targetPath: string | undefined,
         opts: {
-          config: string;
+          config?: string;
           snapshot: string;
           live?: boolean;
           json?: boolean;
@@ -280,7 +340,7 @@ export function createProgram(): Command {
           const startedAt = performance.now();
           const rootDir = path.resolve(targetPath ?? '.');
           const snapshotPath = resolveTargetPath(rootDir, opts.snapshot);
-          const configPath = resolveTargetPath(rootDir, opts.config);
+          const { syneConfig, rulesConfig } = await loadCliConfig(rootDir, opts.config);
 
           let snapshot: Snapshot;
           let snapshotBytes: number;
@@ -290,11 +350,10 @@ export function createProgram(): Command {
             snapshot = loaded.snapshot;
             snapshotBytes = loaded.bytes;
           } else {
-            snapshot = await scanRepository(rootDir);
+            snapshot = await scanRepository(rootDir, { config: syneConfig });
             snapshotBytes = Buffer.byteLength(serializeSnapshot(snapshot), 'utf8');
           }
 
-          const rulesConfig = await loadRulesConfigIfPresent(configPath);
           const result = evaluateRules(snapshot, rulesConfig, snapshotBytes);
           const durationMs = performance.now() - startedAt;
 

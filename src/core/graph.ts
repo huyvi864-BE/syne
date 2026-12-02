@@ -1,3 +1,4 @@
+import { matchesLayerPattern, type SyneConfig } from '../config/load.js';
 import {
   SNAPSHOT_SCHEMA_VERSION,
   SnapshotSchema,
@@ -14,8 +15,10 @@ import {
   type ModuleNode,
   type RouteEntry,
   type Snapshot,
+  type WorkspaceEntry,
 } from '../schema/snapshot.js';
 import {
+  deriveModuleId,
   deriveModuleInfo,
   discoverRepoFiles,
 } from '../scanners/files.js';
@@ -23,11 +26,16 @@ import { scanImports, type FileImportInfo } from '../scanners/imports.js';
 import { scanInfra, type InfraScanResult } from '../scanners/infra.js';
 import { scanRoutes, type RouteScanResult } from '../scanners/routes.js';
 import { scanSchema, type SchemaScanResult } from '../scanners/schema.js';
+import { discoverWorkspaces } from '../scanners/workspace.js';
+import { isOrphanExemptModule, resolvePackageEntryModules } from './rules.js';
 
 export interface GraphBuildOptions {
   granularity?: GraphGranularity;
   maxDepth?: number;
   layerHints?: Record<string, ArchitectureLayer>;
+  customLayers?: Record<string, string[]>;
+  routeModules?: ReadonlySet<string>;
+  packageEntryPaths?: readonly string[];
 }
 
 export interface CycleInfo {
@@ -69,6 +77,7 @@ export interface AssembleSnapshotInput {
   schemaResult: SchemaScanResult;
   importResult: ImportScanResultLike;
   filesScanned?: number;
+  workspaces?: WorkspaceEntry[];
   graphOptions?: GraphBuildOptions;
 }
 
@@ -78,6 +87,7 @@ export interface ImportScanResultLike {
 
 export interface ScanRepositoryOptions {
   ignore?: readonly string[];
+  config?: SyneConfig;
   graphOptions?: GraphBuildOptions;
 }
 
@@ -108,7 +118,7 @@ const LAYER_SEGMENT_RULES: ReadonlyArray<{ layer: ArchitectureLayer; keywords: r
   },
   {
     layer: 'app',
-    keywords: ['app', 'src', 'main', 'cli', 'server', 'cmd', 'root'],
+    keywords: ['app', 'apps', 'src', 'main', 'cli', 'server', 'cmd', 'root'],
   },
 ];
 
@@ -135,10 +145,22 @@ const GENERIC_SEGMENTS = new Set([
   '.',
 ]);
 
+const BUILTIN_ARCH_LAYERS = new Set<ArchitectureLayer>([
+  'api',
+  'app',
+  'domain',
+  'data',
+  'infra',
+  'ui',
+  'shared',
+  'unknown',
+]);
+
 /** Infers architectural layer deterministically from module path and optional overrides. */
 export function inferLayer(
   modulePath: string,
   layerHints?: Record<string, ArchitectureLayer>,
+  customLayers?: Record<string, string[]>,
 ): ArchitectureLayer {
   const normalized = normalizePosixPath(modulePath);
 
@@ -154,6 +176,16 @@ export function inferLayer(
     }
   }
 
+  if (customLayers) {
+    for (const layerName of Object.keys(customLayers).sort(compareAscii)) {
+      if (!BUILTIN_ARCH_LAYERS.has(layerName as ArchitectureLayer)) continue;
+      const patterns = customLayers[layerName] ?? [];
+      if (patterns.some((pat) => matchesLayerPattern(normalized, pat))) {
+        return layerName as ArchitectureLayer;
+      }
+    }
+  }
+
   const segments = normalized
     .toLowerCase()
     .split('/')
@@ -161,6 +193,7 @@ export function inferLayer(
     .filter(Boolean);
 
   for (const rule of LAYER_SEGMENT_RULES) {
+    if (customLayers && Object.hasOwn(customLayers, rule.layer)) continue;
     if (segments.some((seg) => rule.keywords.includes(seg))) {
       return rule.layer;
     }
@@ -348,19 +381,41 @@ export function buildModuleGraph(
     inSet.add(edge.from);
   }
 
+  const allFilesSet = new Set<string>();
+  for (const entry of moduleFiles.values()) {
+    for (const file of entry.files) {
+      allFilesSet.add(file);
+    }
+  }
+  const routeModules = options.routeModules ?? new Set<string>();
+  const packageEntryModules = resolvePackageEntryModules(options.packageEntryPaths ?? [], {
+    knownFiles: allFilesSet,
+    granularity,
+    maxDepth,
+  });
+
   const nodes: ModuleNode[] = [...moduleFiles.entries()]
     .map(([id, data]) => {
       const fanIn = incomingByNode.get(id)?.size ?? 0;
       const fanOut = outgoingByNode.get(id)?.size ?? 0;
       const domain = inferDomain(data.path);
+      const filesForMod = [...data.files].sort(compareAscii);
+      const isExempt = isOrphanExemptModule({
+        nodeId: id,
+        nodePath: data.path,
+        moduleFiles: filesForMod,
+        routeModules,
+        packageEntryModules,
+      });
       return {
         id,
         path: data.path,
-        layer: inferLayer(data.path, options.layerHints),
+        layer: inferLayer(data.path, options.layerHints, options.customLayers),
         files: data.files.size,
         fanIn,
         fanOut,
         ...(domain !== undefined ? { domain } : {}),
+        ...(isExempt ? { entryPoint: true } : {}),
       };
     })
     .sort((a, b) => {
@@ -377,7 +432,7 @@ export function buildModuleGraph(
 
   const cycles = detectCycles(graph);
   const orphanModules = nodes
-    .filter((n) => n.fanIn === 0 && n.fanOut === 0)
+    .filter((n) => n.fanIn === 0 && n.fanOut === 0 && !n.entryPoint)
     .map((n) => n.id)
     .sort(compareAscii);
 
@@ -395,7 +450,24 @@ export function buildModuleGraph(
 
 /** Merges outputs from all 4 scanners into a validated, canonically sorted v0.1 snapshot. */
 export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
-  const analysis = buildModuleGraph(input.importResult.files, input.graphOptions);
+  const maxDepth = input.graphOptions?.maxDepth ?? 2;
+  const granularity = input.graphOptions?.granularity ?? 'module';
+  const routeModules = new Set<string>(input.graphOptions?.routeModules ?? []);
+  for (const route of input.routeResult.routes) {
+    routeModules.add(normalizePosixPath(route.module));
+    routeModules.add(
+      granularity === 'file'
+        ? normalizePosixPath(route.file)
+        : deriveModuleId(route.file, maxDepth),
+    );
+  }
+  const packageEntryPaths =
+    input.graphOptions?.packageEntryPaths ?? input.infraResult.entryPoints;
+  const analysis = buildModuleGraph(input.importResult.files, {
+    ...input.graphOptions,
+    routeModules,
+    packageEntryPaths,
+  });
   const mergedFrameworks = new Set<string>([
     ...input.infraResult.meta.frameworks,
     ...input.routeResult.detectedFrameworks,
@@ -412,6 +484,7 @@ export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
       ...input.infraResult.meta,
       frameworks: [...mergedFrameworks].sort(compareAscii),
     },
+    ...(input.workspaces && input.workspaces.length > 0 ? { workspaces: input.workspaces } : {}),
     infra: input.infraResult.infra,
     routes: input.routeResult.routes,
     dataModels: input.schemaResult.models,
@@ -439,13 +512,33 @@ export async function scanRepository(
   rootDir: string,
   options: ScanRepositoryOptions = {},
 ): Promise<Snapshot> {
-  const files = await discoverRepoFiles(rootDir, options.ignore);
+  const mergedIgnore = [
+    ...(options.config?.ignore ?? []),
+    ...(options.ignore ?? []),
+  ];
+  const [files, workspaceMap] = await Promise.all([
+    discoverRepoFiles(rootDir, mergedIgnore),
+    discoverWorkspaces(rootDir),
+  ]);
   const [infraResult, routeResult, schemaResult, importResult] = await Promise.all([
     scanInfra({ rootDir, files }),
     scanRoutes({ rootDir, files }),
     scanSchema({ rootDir, files }),
-    scanImports({ rootDir, files }),
+    scanImports({ rootDir, files, workspaceMap }),
   ]);
+
+  const workspaces: WorkspaceEntry[] | undefined = workspaceMap.isMonorepo
+    ? workspaceMap.workspaces.map((ws) => ({ name: ws.name, path: ws.path }))
+    : undefined;
+
+  const customLayers = options.graphOptions?.customLayers ?? options.config?.layers;
+  const graphOptions: GraphBuildOptions | undefined =
+    options.graphOptions || customLayers
+      ? {
+          ...options.graphOptions,
+          ...(customLayers ? { customLayers } : {}),
+        }
+      : undefined;
 
   return assembleSnapshot({
     infraResult,
@@ -453,7 +546,8 @@ export async function scanRepository(
     schemaResult,
     importResult,
     filesScanned: files.length,
-    graphOptions: options.graphOptions,
+    workspaces,
+    graphOptions,
   });
 }
 

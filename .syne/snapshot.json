@@ -25,7 +25,8 @@
         "layer": "unknown",
         "files": 2,
         "fanIn": 0,
-        "fanOut": 0
+        "fanOut": 0,
+        "entryPoint": true
       },
       {
         "id": "src",
@@ -33,7 +34,17 @@
         "layer": "app",
         "files": 2,
         "fanIn": 0,
-        "fanOut": 4
+        "fanOut": 5,
+        "entryPoint": true
+      },
+      {
+        "id": "src/config",
+        "path": "src/config",
+        "layer": "infra",
+        "files": 1,
+        "fanIn": 2,
+        "fanOut": 2,
+        "domain": "config"
       },
       {
         "id": "src/core",
@@ -41,7 +52,7 @@
         "layer": "domain",
         "files": 3,
         "fanIn": 2,
-        "fanOut": 2
+        "fanOut": 3
       },
       {
         "id": "src/renderers",
@@ -56,8 +67,8 @@
         "id": "src/scanners",
         "path": "src/scanners",
         "layer": "app",
-        "files": 5,
-        "fanIn": 2,
+        "files": 7,
+        "fanIn": 3,
         "fanOut": 1,
         "domain": "scanners"
       },
@@ -66,12 +77,18 @@
         "path": "src/schema",
         "layer": "data",
         "files": 1,
-        "fanIn": 4,
+        "fanIn": 5,
         "fanOut": 0,
         "domain": "schema"
       }
     ],
     "edges": [
+      {
+        "from": "src",
+        "to": "src/config",
+        "kind": "import",
+        "weight": 2
+      },
       {
         "from": "src",
         "to": "src/core",
@@ -88,7 +105,7 @@
         "from": "src",
         "to": "src/scanners",
         "kind": "import",
-        "weight": 6
+        "weight": 9
       },
       {
         "from": "src",
@@ -97,10 +114,28 @@
         "weight": 2
       },
       {
+        "from": "src/config",
+        "to": "src/scanners",
+        "kind": "import",
+        "weight": 2
+      },
+      {
+        "from": "src/config",
+        "to": "src/schema",
+        "kind": "import",
+        "weight": 1
+      },
+      {
+        "from": "src/core",
+        "to": "src/config",
+        "kind": "import",
+        "weight": 2
+      },
+      {
         "from": "src/core",
         "to": "src/scanners",
         "kind": "import",
-        "weight": 5
+        "weight": 8
       },
       {
         "from": "src/core",
@@ -124,20 +159,20 @@
         "from": "src/scanners",
         "to": "src/schema",
         "kind": "import",
-        "weight": 5
+        "weight": 7
       }
     ]
   },
   "metrics": {
-    "filesScanned": 21,
-    "modules": 6,
+    "filesScanned": 24,
+    "modules": 7,
     "routes": 0,
     "models": 0,
     "services": 0,
-    "edges": 9,
+    "edges": 13,
     "circularDeps": 0,
-    "orphanModules": 1,
-    "maxFanIn": 4,
-    "maxFanOut": 4
+    "orphanModules": 0,
+    "maxFanIn": 5,
+    "maxFanOut": 5
   }
 }
