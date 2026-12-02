@@ -5,6 +5,7 @@ import {
   SNAPSHOT_SIZE_BUDGET_BYTES,
   compareAscii,
   normalizePosixPath,
+  type ArchitectureLayer,
 } from '../schema/snapshot.js';
 import { readTextFileSafe } from '../scanners/files.js';
 import { parseJsonc } from '../scanners/tsconfig.js';
@@ -75,9 +76,15 @@ export interface ConvertedRulesConfig {
   maxFanOut?: number;
   maxSnapshotBytes?: number;
   allowOrphans?: string[];
+  layerBoundaries?: Array<{ from: ArchitectureLayer; disallow: ArchitectureLayer[] }>;
   severities?: Partial<Record<ConfigRuleId, ConfigSeverity>>;
   layers?: Record<string, string[]>;
   forbiddenImports?: ForbiddenImportRule[];
+}
+
+export interface EffectiveConfigResult {
+  syneConfig?: SyneConfig;
+  rulesConfig?: ConvertedRulesConfig;
 }
 
 function escapeRegexLiteral(ch: string): string {
@@ -244,4 +251,70 @@ export async function loadSyneConfig(
   } catch (err) {
     throw new Error(`Invalid syne config (${configLabel}): ${(err as Error).message}`);
   }
+}
+
+async function loadLegacyRulesFile(configPath: string): Promise<ConvertedRulesConfig | undefined> {
+  try {
+    const raw = await readFile(configPath, 'utf8');
+    return JSON.parse(raw) as ConvertedRulesConfig;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      return undefined;
+    }
+    throw err;
+  }
+}
+
+/** Loads syne.config.json (and legacy .syne/rules.json fallback) for CLI and MCP commands. */
+export async function loadEffectiveConfig(
+  rootDir: string,
+  explicitConfigOpt?: string,
+): Promise<EffectiveConfigResult> {
+  const resolvedRoot = path.resolve(rootDir);
+
+  if (explicitConfigOpt) {
+    const configPath = path.isAbsolute(explicitConfigOpt)
+      ? explicitConfigOpt
+      : path.resolve(resolvedRoot, explicitConfigOpt);
+
+    let raw: string;
+    try {
+      raw = await readFile(configPath, 'utf8');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+        throw new Error(`Config file not found: ${configPath}`);
+      }
+      throw err;
+    }
+
+    const parsed = parseJsonc<Record<string, unknown>>(raw);
+    const isLegacyRulesShape =
+      parsed !== null &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      ('maxFanIn' in parsed ||
+        'maxFanOut' in parsed ||
+        'maxSnapshotBytes' in parsed ||
+        'layerBoundaries' in parsed ||
+        'allowOrphans' in parsed);
+
+    if (isLegacyRulesShape) {
+      return { rulesConfig: parsed as ConvertedRulesConfig };
+    }
+
+    const syneConfig = parseSyneConfig(parsed);
+    return { syneConfig, rulesConfig: syneConfigToRulesConfig(syneConfig) };
+  }
+
+  const [loadedSyne, legacyRules] = await Promise.all([
+    loadSyneConfig(resolvedRoot),
+    loadLegacyRulesFile(path.resolve(resolvedRoot, '.syne/rules.json')),
+  ]);
+  const syneRules = loadedSyne ? syneConfigToRulesConfig(loadedSyne.config) : undefined;
+  const mergedRules =
+    legacyRules || syneRules ? { ...legacyRules, ...syneRules } : undefined;
+  return {
+    syneConfig: loadedSyne?.config,
+    rulesConfig: mergedRules,
+  };
 }

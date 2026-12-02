@@ -1,6 +1,6 @@
 # syne
 
-**Sync real codebase architecture into deterministic AI snapshots, anti-clutter Mermaid maps, and CI drift gates — locally in milliseconds.**
+**Sync real codebase architecture into deterministic AI snapshots, blast-radius reports, custom layer gates, and an instant MCP server — locally in milliseconds.**
 
 [![npm version](https://img.shields.io/npm/v/syne-cli.svg)](https://www.npmjs.com/package/syne-cli)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
@@ -14,41 +14,27 @@
 
 ![syne-cli terminal demo](https://raw.githubusercontent.com/huyvi864-BE/syne/main/docs/assets/demo.gif)
 
-Real output captured locally on **`syne-cli`** (`20` TypeScript files) and **`examples/fastapi-docker`** (`Python + FastAPI + Docker + SQL`):
+Real output captured locally on **`syne-cli`** and **`examples/fastapi-docker`**:
 
 ```text
 $ npx syne-cli scan .
 
   ◆ syne scan  syne-cli (typescript)
   ──────────────────────────────────────────────────────────
-  Scan Time   : 48ms
-  Snapshot    : 2.64 KB / 15.00 KB budget
+  Scan Time   : 122ms
+  Snapshot    : 3.35 KB / 15.00 KB budget
   Health      : 100/100 (Grade A)
 
   Architecture Inventory
-    Files Scanned :   20    Modules :    6    Edges    :    9
+    Files Scanned :   25    Modules :    7    Edges    :   13
     API Routes    :    0    Models  :    0    Services :    0
-    Circular Deps :    0    Max In  :    4    Max Out  :    4
+    Circular Deps :    0    Max In  :    5    Max Out  :    5
 
   Rule Checks
   ✓ No architecture violations detected.
 
   ✓ Snapshot : .syne/snapshot.json
   ✓ Diagrams : ARCHITECTURE.md
-```
-
-```text
-$ npx syne-cli check examples/fastapi-docker
-
-  ◆ syne check  FAILED (fastapi-docker)
-  ──────────────────────────────────────────────────────────
-  Duration    : 3ms
-  Health      : 80/100 (Grade B)
-  Violations  : 1 error(s), 0 warning(s)
-
-  SEV    RULE              DETAILS
-  ─────  ────────────────  ───────────────────────────────
-  ERROR  no-circular-deps  Circular dependency detected across modules: app/services -> app/workers
 ```
 
 ---
@@ -58,93 +44,148 @@ $ npx syne-cli check examples/fastapi-docker
 Run zero-install via `npx`:
 
 ```bash
-npx syne-cli scan && npx syne-cli check           # Generate .syne/snapshot.json + ARCHITECTURE.md & check rules
-npx syne-cli diff && npx syne-cli context graph   # Gate breaking drift in CI or extract <800-token AI context
+npx syne-cli init --yes                                # 1-touch setup: syne.config.json, agent skills, MCP snippet
+npx syne-cli scan && npx syne-cli check                # Generate .syne/snapshot.json + ARCHITECTURE.md & check rules
+npx syne-cli impact src/schema --markdown              # Compute <800-token multi-hop Blast Radius before refactoring
+npx syne-cli diff && npx syne-cli context src/core     # Gate breaking drift in CI or extract targeted AI context
 ```
 
-Or install globally to invoke the `syne` binary directly:
+Or install globally to invoke `syne` directly:
 
 ```bash
 npm install -g syne-cli
-syne scan && syne check
+syne init && syne scan && syne check
+```
+
+---
+
+## 1-Touch Onboarding & MCP Server Setup
+
+Run `syne init` once in any repository:
+
+```bash
+npx syne-cli init --agent all --yes
+```
+
+`syne init` safely initializes three things (never overwriting existing files unless `--force` is passed):
+1. Generates a tailored **`syne.config.json`** detecting your repository folders or monorepo workspaces.
+2. Installs Syne's AI workflow skill/rule into standard agent locations (`.agents/skills/syne/`, `.claude/skills/syne/`, `.codex/skills/syne/`, `.cursor/rules/syne.mdc`).
+3. Prints the ready-to-paste **`mcpServers`** JSON config:
+
+```json
+{
+  "mcpServers": {
+    "syne": {
+      "command": "npx",
+      "args": ["-y", "syne-cli", "mcp"]
+    }
+  }
+}
+```
+
+> Or run `syne mcp --root /path/to/repo` over stdio directly. All protocol frames stay strictly on `stdout` (`stderr` for diagnostics only).
+
+### Built-in MCP Tools (5 Tools)
+
+| MCP Tool | Purpose | Token-Optimized Output |
+| :--- | :--- | :--- |
+| **`syne_scan`** | Scans codebase and updates `.syne/snapshot.json` + `ARCHITECTURE.md` | Compact metrics, health score, top hubs & rule issues |
+| **`syne_check`** | Evaluates built-in + `syne.config.json` custom layer rules | Health score + violation list (`error` / `warn`) |
+| **`syne_diff`** | Detects `breaking`, `structural`, and `minor` drift vs snapshot | Concise drift items + metric deltas |
+| **`syne_context`** | Extracts N-hop neighborhood around a module, route, model, or service | `<800`-token Markdown or JSON slice |
+| **`syne_impact`** | Computes reverse-BFS Blast Radius before editing code | `<800`-token risk level, dependents, affected routes & entry points |
+
+---
+
+## Blast Radius Analysis (`syne impact`)
+
+Before modifying a shared package, schema model, or core module, run `syne impact <target>` (accepts module IDs, file paths, workspace names like `@acme/db`, API routes, or data model names):
+
+```text
+$ npx syne-cli impact src/scanners
+
+  ◆ syne impact  src/scanners (module)
+  ──────────────────────────────────────────────────────────
+  Risk Level  : CRITICAL
+  Reason      : Blast radius reaches 71.4% (>=60%): 5/7 modules (71.4%), 0/0 routes (0%)
+  Depth       : 3
+  Seeds       : src/scanners
+  Blast Radius: 5/7 modules (71.4%), 3 direct, 1 transitive
+
+  Direct Dependents (hop 1)
+    - src [app] [entry]
+    - src/config [infra]
+    - src/core [domain]
+
+  Transitive Dependents (hop 2..3)
+    - src/renderers [hop 2, app] (src/renderers -> src/core -> src/scanners)
+
+  Affected Entry Points (1)
+    - src
+```
+
+Supports `--depth <n>` (default `3`, cycle-safe reverse BFS), `--markdown` (`<800` tokens for LLMs), `--json`, and `--live`.
+
+---
+
+## Monorepo & Custom Layer Rules (`syne.config.json`)
+
+`syne` automatically detects **`pnpm-workspace.yaml`** and **`package.json` `workspaces`**, maps cross-package imports (including subpath exports), and loads `tsconfig.json` / `jsconfig.json` per workspace.
+
+Create `syne.config.json` (or run `syne init`) to define architecture layers, forbidden cross-layer imports, custom thresholds, or ignore globs:
+
+```json
+{
+  "ignore": ["**/generated/**"],
+  "thresholds": {
+    "maxFanIn": 8,
+    "maxOut": 10,
+    "snapshotBudgetKb": 15
+  },
+  "layers": {
+    "web": ["apps/web/**"],
+    "ui": ["packages/ui/**"],
+    "db": ["packages/db/**"]
+  },
+  "rules": {
+    "forbiddenImports": [
+      {
+        "from": "ui",
+        "to": "db",
+        "severity": "error",
+        "message": "UI layer (packages/ui) must not import database layer (packages/db) directly"
+      }
+    ]
+  }
+}
+```
+
+Try the included monorepo example:
+
+```bash
+npx syne-cli check examples/monorepo-turbo
 ```
 
 ---
 
 ## Why `syne`?
 
-| Capability | `syne` (CLI + Skill) | Manual AI Repo Scanning | Hand-Drawn Diagrams |
+| Capability | `syne` (CLI + MCP + Skill) | Manual AI Repo Scanning | Hand-Drawn Diagrams |
 | :--- | :--- | :--- | :--- |
 | **Speed (~200 files)** | **< 3s** (typically ~50–300ms) | 30–120s per prompt | Hours |
 | **Determinism** | **100% byte-identical JSON** | Non-deterministic | Manual updates |
 | **AI Context Cost** | **< 15 KB** snapshot / **< 800 tokens** slice | Burns 20k–100k+ tokens | N/A |
-| **CI Drift & Cycle Gate** | **Built-in** (`exit 1` on breaking drift / cycles) | None | None |
+| **Pre-Refactor Safety** | **Multi-hop Blast Radius + CI Gates** | Guesswork | None |
 | **Secret Safety** | **Strict** (reads `.env.example` keys only) | Risk of reading `.env` | Manual |
 
 ---
 
-## Use with AI Coding Agents
+## Supported Stacks (v0.2)
 
-`syne` ships an open, zero-lock-in Agent Skill ([`skill/SKILL.md`](./skill/SKILL.md) + [`skill/references/adr-template.md`](./skill/references/adr-template.md)) that teaches AI agents to query `.syne/snapshot.json` and `npx syne-cli context` before blind-grepping your codebase.
-
-Install the package as a dev dependency (`npm install -D syne-cli`) and copy the skill into your workspace:
-
-```bash
-# Antigravity (workspace) or global (~/.gemini/config/skills/syne)
-mkdir -p .agents/skills/syne && cp -r node_modules/syne-cli/skill/* .agents/skills/syne/
-
-# Claude Code
-mkdir -p .claude/skills/syne && cp -r node_modules/syne-cli/skill/* .claude/skills/syne/
-
-# Codex CLI
-mkdir -p .codex/skills/syne && cp -r node_modules/syne-cli/skill/* .codex/skills/syne/
-
-# Cursor (or reference @skill/SKILL.md directly in .cursor/rules/)
-mkdir -p .cursor/skills/syne && cp -r node_modules/syne-cli/skill/* .cursor/skills/syne/
-```
-
-Included workflows:
-- **Architecture Audit:** Pinpoints circular SCCs, God modules (`fanIn > 8`), leaky layer boundaries, and over-engineering directly from `.syne/snapshot.json`.
-- **PR Drift Review:** Runs `npx syne-cli diff` before merge and traces blast radius via `npx syne-cli context <target>` for every `breaking` or `structural` change.
-- **ADR Generator:** Drafts concise Architecture Decision Records in `docs/adr/` using [`skill/references/adr-template.md`](./skill/references/adr-template.md).
-
----
-
-## Dogfooding: `syne` Mapped by `syne`
-
-Generated directly from this repository into [`ARCHITECTURE.md`](./ARCHITECTURE.md):
-
-```mermaid
-flowchart LR
-  subgraph sg_app["Application Entry"]
-    m_src["src (2f)"]
-    m_src_renderers["src/renderers (2f)"]
-    m_src_scanners["src/scanners (5f)"]
-  end
-  subgraph sg_domain["Domain & Core"]
-    m_src_core["src/core (3f)"]
-  end
-  subgraph sg_data["Data & Schema"]
-    m_src_schema["src/schema (1f)"]
-  end
-  subgraph sg_unknown["Modules"]
-    m_root["root (2f)"]
-  end
-  m_src -->|"x6"| m_src_core
-  m_src -->|"x4"| m_src_renderers
-  m_src -->|"x6"| m_src_scanners
-  m_src_core -->|"x5"| m_src_scanners
-  m_src_renderers -->|"x4"| m_src_core
-  %% Shared utilities omitted from edge mesh (>60% fan-in): src/schema
-```
-
----
-
-## Supported Stacks (v0.1)
-
-- **Code & Imports:** TypeScript / JavaScript (`tsconfig.json` `paths` & `baseUrl` aware), Python
-- **API Routes:** Next.js App Router (`app/api/**/route.ts`), Express / Fastify / Hono, FastAPI (`APIRouter`, `@app.get`, WebSocket)
-- **Data Models:** Prisma (`schema.prisma`), SQL DDL (`CREATE TABLE`, `FOREIGN KEY`, `REFERENCES`)
+- **Monorepos & Workspaces:** `pnpm-workspace.yaml`, npm/Yarn `package.json` `workspaces`, cross-package edge resolution, per-workspace `tsconfig.json` / `jsconfig.json` (`extends`, `baseUrl`, `paths`)
+- **Code & Imports:** TypeScript / JavaScript (ESM, CJS, aliases, barrels), Python (`import`, `from ... import`)
+- **API Routes:** Next.js App Router (`app/api/**/route.ts`), Express, Fastify, **Hono** (`basePath`, chained routes, `.route` sub-apps), **NestJS** (`@Controller` + HTTP method decorators), FastAPI (`APIRouter`, `@app.get`, WebSocket)
+- **Data Models:** Prisma (`schema.prisma`), SQL DDL (`CREATE TABLE`, `FOREIGN KEY`, `REFERENCES`), **Drizzle ORM** (`pgTable`/`mysqlTable`/`sqliteTable`, `.references()`), **Mongoose** (`new Schema`, `mongoose.model`, `ref`), **SQLAlchemy** (`__tablename__`, `Column`, `Mapped`/`mapped_column`, `ForeignKey`)
 - **Infrastructure:** `docker-compose*.yml`, `Dockerfile`, `package.json`, `requirements.txt`, `pyproject.toml`, `.env.example` (key names only)
 
 ## License

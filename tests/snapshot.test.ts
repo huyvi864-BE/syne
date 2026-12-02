@@ -238,9 +238,9 @@ describe('snapshot schema & determinism', () => {
 });
 
 describe('CLI command wiring', () => {
-  it('registers scan, diff, check, and context subcommands', () => {
+  it('registers scan, diff, check, context, impact, init, and mcp subcommands', () => {
     const program = createProgram();
     const commandNames = program.commands.map((cmd) => cmd.name());
-    expect(commandNames).toEqual(['scan', 'diff', 'check', 'context']);
+    expect(commandNames).toEqual(['scan', 'diff', 'check', 'context', 'impact', 'init', 'mcp']);
   });
 });

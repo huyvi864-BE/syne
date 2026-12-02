@@ -1,6 +1,8 @@
 import pc from 'picocolors';
 import { type DriftReport, type DriftRisk } from '../core/drift.js';
 import { type ContextSlice } from '../core/graph.js';
+import { type ImpactReport, type ImpactRiskLevel } from '../core/impact.js';
+import { type InitResult } from '../core/init.js';
 import { evaluateRules, type CheckResult, type RuleIssue } from '../core/rules.js';
 import {
   SNAPSHOT_SIZE_BUDGET_BYTES,
@@ -381,4 +383,232 @@ export function formatContextBundle(
   }
 
   return `${withoutGraph.slice(0, Math.max(80, charBudget - 18)).trimEnd()}\n\n_[truncated]_\n`;
+}
+
+function formatRiskLevelBadge(
+  risk: ImpactRiskLevel,
+  c: ReturnType<typeof pc.createColors>,
+): string {
+  if (risk === 'CRITICAL') return c.red(c.bold('CRITICAL'));
+  if (risk === 'HIGH') return c.magenta(c.bold('HIGH'));
+  if (risk === 'MEDIUM') return c.yellow(c.bold('MEDIUM'));
+  return c.green(c.bold('LOW'));
+}
+
+function renderImpactMarkdown(
+  report: ImpactReport,
+  maxTokens: number,
+): string {
+  const charBudget = Math.max(200, Math.floor(maxTokens * 3.8));
+
+  const formatLimited = <T>(
+    items: readonly T[],
+    limit: number,
+    renderItem: (item: T) => string,
+  ): string => {
+    if (items.length === 0) return '_none_';
+    const shown = items.slice(0, limit).map(renderItem);
+    const remaining = items.length - shown.length;
+    if (remaining > 0) {
+      shown.push(`+${remaining} more`);
+    }
+    return shown.join(', ');
+  };
+
+  const buildDoc = (caps: {
+    direct: number;
+    transitive: number;
+    routes: number;
+    entries: number;
+    models: number;
+  }): string => {
+    const s = report.summary;
+    const lines: string[] = [
+      `# Blast Radius: \`${report.target}\` (${report.resolvedKind})`,
+      '',
+      `- **Risk:** **${report.riskLevel}** — ${report.riskReason}`,
+      `- **Seeds:** ${report.seedModules.map((id) => `\`${id}\``).join(', ') || '_none_'} (depth ${report.depth}${report.truncated ? ', truncated' : ''})`,
+      `- **Coverage:** ${s.totalAffectedModules}/${s.totalModules} modules (${s.affectedModulePercent}%), ${s.directCount} direct, ${s.transitiveCount} transitive, ${s.affectedRoutesCount} route(s), ${s.affectedEntryPointsCount} entry point(s)`,
+      '',
+      '## Direct Dependents (hop 1)',
+      report.directDependents.length > 0
+        ? report.directDependents
+            .slice(0, caps.direct)
+            .map((d) => `- \`${d.moduleId}\` [${d.layer}]${d.entryPoint ? ' *(entry)*' : ''}`)
+            .concat(
+              report.directDependents.length > caps.direct
+                ? [`- _+${report.directDependents.length - caps.direct} more_`]
+                : [],
+            )
+            .join('\n')
+        : '_none_',
+      '',
+      `## Transitive Dependents (hop 2..${report.depth})`,
+      report.transitiveDependents.length > 0
+        ? report.transitiveDependents
+            .slice(0, caps.transitive)
+            .map((d) => `- \`${d.moduleId}\` [hop ${d.hop}, ${d.layer}]: ${d.path.map((p) => `\`${p}\``).join(' -> ')}`)
+            .concat(
+              report.transitiveDependents.length > caps.transitive
+                ? [`- _+${report.transitiveDependents.length - caps.transitive} more_`]
+                : [],
+            )
+            .join('\n')
+        : '_none_',
+      '',
+      '## Affected Entry Points & Routes',
+      `- **Entry Points:** ${formatLimited(report.affectedEntryPoints, caps.entries, (e) => `\`${e}\``)}`,
+      `- **Routes:** ${formatLimited(report.affectedRoutes, caps.routes, (r) => `\`${r.method} ${r.path}\``)}`,
+    ];
+
+    if (report.affectedModels.length > 0) {
+      lines.push(
+        `- **Models:** ${formatLimited(report.affectedModels, caps.models, (m) => `\`${m}\``)}`,
+      );
+    }
+
+    lines.push('');
+    return lines.join('\n');
+  };
+
+  for (const cap of [25, 12, 8, 5, 3, 1]) {
+    const candidate = buildDoc({
+      direct: cap,
+      transitive: cap,
+      routes: Math.max(2, cap),
+      entries: Math.max(2, cap),
+      models: Math.max(2, cap),
+    });
+    if (candidate.length <= charBudget) {
+      return candidate;
+    }
+  }
+
+  const tightest = buildDoc({
+    direct: 1,
+    transitive: 1,
+    routes: 2,
+    entries: 2,
+    models: 2,
+  });
+  return `${tightest.slice(0, Math.max(80, charBudget - 18)).trimEnd()}\n\n_[truncated]_\n`;
+}
+
+/** Formats blast-radius impact output as JSON, compact AI Markdown, or terminal summary. */
+export function formatImpactReport(
+  report: ImpactReport,
+  options: TerminalRenderOptions & { markdown?: boolean; maxTokens?: number } = {},
+): string {
+  if (options.json) {
+    return `${JSON.stringify(report, null, 2)}\n`;
+  }
+
+  if (options.markdown) {
+    return renderImpactMarkdown(report, options.maxTokens ?? 800);
+  }
+
+  const c = getColors(options);
+  const s = report.summary;
+  const lines: string[] = [
+    '',
+    `  ${c.cyan(c.bold('◆ syne impact'))}  ${c.bold(report.target)} ${c.dim(`(${report.resolvedKind})`)}`,
+    `  ${c.dim('──────────────────────────────────────────────────────────')}`,
+    `  ${c.dim('Risk Level  :')} ${formatRiskLevelBadge(report.riskLevel, c)}`,
+    `  ${c.dim('Reason      :')} ${report.riskReason}`,
+    `  ${c.dim('Depth       :')} ${report.depth}${report.truncated ? c.yellow(' (more nodes exist beyond depth limit)') : ''}`,
+    `  ${c.dim('Seeds       :')} ${report.seedModules.join(', ') || c.dim('none')}`,
+    `  ${c.dim('Blast Radius:')} ${c.bold(`${s.totalAffectedModules}/${s.totalModules}`)} modules (${s.affectedModulePercent}%), ${c.bold(String(s.directCount))} direct, ${c.bold(String(s.transitiveCount))} transitive`,
+    '',
+    `  ${c.bold('Direct Dependents (hop 1)')}`,
+  ];
+
+  if (report.directDependents.length === 0) {
+    lines.push(`    ${c.dim('none')}`);
+  } else {
+    for (const dep of report.directDependents) {
+      const entryTag = dep.entryPoint ? c.yellow(' [entry]') : '';
+      lines.push(`    - ${c.white(dep.moduleId)} ${c.dim(`[${dep.layer}]`)}${entryTag}`);
+    }
+  }
+
+  lines.push('', `  ${c.bold(`Transitive Dependents (hop 2..${report.depth})`)}`);
+  if (report.transitiveDependents.length === 0) {
+    lines.push(`    ${c.dim('none')}`);
+  } else {
+    for (const dep of report.transitiveDependents) {
+      const entryTag = dep.entryPoint ? c.yellow(' [entry]') : '';
+      lines.push(
+        `    - ${c.white(dep.moduleId)} ${c.dim(`[hop ${dep.hop}, ${dep.layer}]`)}${entryTag} ${c.dim(`(${dep.path.join(' -> ')})`)}`,
+      );
+    }
+  }
+
+  lines.push('', `  ${c.bold(`Affected API Routes (${report.affectedRoutes.length})`)}`);
+  if (report.affectedRoutes.length === 0) {
+    lines.push(`    ${c.dim('none')}`);
+  } else {
+    for (const r of report.affectedRoutes) {
+      lines.push(`    - ${c.cyan(r.method.padEnd(6))} ${r.path} ${c.dim(`(${r.module})`)}`);
+    }
+  }
+
+  lines.push('', `  ${c.bold(`Affected Entry Points (${report.affectedEntryPoints.length})`)}`);
+  if (report.affectedEntryPoints.length === 0) {
+    lines.push(`    ${c.dim('none')}`);
+  } else {
+    for (const ep of report.affectedEntryPoints) {
+      lines.push(`    - ${ep}`);
+    }
+  }
+
+  if (report.affectedModels.length > 0) {
+    lines.push('', `  ${c.bold(`Affected Data Models (${report.affectedModels.length})`)}`);
+    lines.push(`    ${report.affectedModels.join(', ')}`);
+  }
+
+  lines.push('');
+  return lines.join('\n');
+}
+
+/** Formats 1-touch onboarding output (`syne init`) including installed files and MCP config snippet. */
+export function formatInitResult(
+  result: InitResult,
+  options?: TerminalRenderOptions,
+): string {
+  if (options?.json) {
+    return `${JSON.stringify(result, null, 2)}\n`;
+  }
+
+  const c = getColors(options);
+  const lines: string[] = [
+    '',
+    `  ${c.cyan(c.bold('◆ syne init'))}  ${c.dim(`agents: ${result.agents.join(', ')}`)}`,
+    `  ${c.dim('──────────────────────────────────────────────────────────')}`,
+    `  ${c.bold('Files')}`,
+  ];
+
+  for (const file of result.files) {
+    if (file.status === 'created') {
+      lines.push(`    ${c.green('+ created    ')} ${file.path}`);
+    } else if (file.status === 'overwritten') {
+      lines.push(`    ${c.yellow('~ overwritten')} ${file.path}`);
+    } else {
+      lines.push(`    ${c.dim('- skipped    ')} ${c.dim(`${file.path} (already exists; pass --force to overwrite)`)}`);
+    }
+  }
+
+  lines.push(
+    '',
+    `  ${c.bold('MCP Server Configuration')} ${c.dim('(copy into your agent MCP settings)')}`,
+    ...result.mcpConfigJson
+      .trimEnd()
+      .split('\n')
+      .map((line) => `    ${c.cyan(line)}`),
+    '',
+    `  ${c.bold('Next Step')}`,
+    `    Run ${c.white('npx syne-cli scan && npx syne-cli check')} to generate your architecture baseline.`,
+    '',
+  );
+
+  return lines.join('\n');
 }

@@ -6,27 +6,26 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Command } from 'commander';
 import pc from 'picocolors';
-import {
-  loadSyneConfig,
-  parseSyneConfig,
-  syneConfigToRulesConfig,
-  type SyneConfig,
-} from './config/load.js';
+import { loadEffectiveConfig } from './config/load.js';
 import { diffSnapshots } from './core/drift.js';
-import { extractContext, scanRepository } from './core/graph.js';
-import { evaluateRules, type RulesConfig } from './core/rules.js';
+import {
+  extractContext,
+  findMatchingFileModule,
+  scanRepository,
+} from './core/graph.js';
+import { analyzeImpact } from './core/impact.js';
+import { runInit, type AgentOption } from './core/init.js';
+import { evaluateRules } from './core/rules.js';
+import { startMcpServer } from './mcp/server.js';
 import { renderArchitectureDoc } from './renderers/mermaid.js';
 import {
   formatCheckResult,
   formatContextBundle,
   formatDriftReport,
+  formatImpactReport,
+  formatInitResult,
   formatScanSummary,
 } from './renderers/terminal.js';
-import {
-  deriveModuleId,
-  discoverRepoFiles,
-} from './scanners/files.js';
-import { parseJsonc } from './scanners/tsconfig.js';
 import {
   normalizePosixPath,
   parseSnapshot,
@@ -34,7 +33,7 @@ import {
   type Snapshot,
 } from './schema/snapshot.js';
 
-const CLI_VERSION = '0.1.2';
+const CLI_VERSION = '0.2.0';
 
 function resolveTargetPath(rootDir: string, targetPath: string): string {
   return path.isAbsolute(targetPath) ? targetPath : path.resolve(rootDir, targetPath);
@@ -76,66 +75,6 @@ async function loadSnapshotIfPresent(
   };
 }
 
-async function loadRulesConfigIfPresent(configPath: string): Promise<RulesConfig | undefined> {
-  try {
-    const raw = await readFile(configPath, 'utf8');
-    return JSON.parse(raw) as RulesConfig;
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
-      return undefined;
-    }
-    throw err;
-  }
-}
-
-async function loadCliConfig(
-  rootDir: string,
-  explicitConfigOpt?: string,
-): Promise<{ syneConfig?: SyneConfig; rulesConfig?: RulesConfig }> {
-  if (explicitConfigOpt) {
-    const configPath = resolveTargetPath(rootDir, explicitConfigOpt);
-    let raw: string;
-    try {
-      raw = await readFile(configPath, 'utf8');
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
-        throw new Error(`Config file not found: ${configPath}`);
-      }
-      throw err;
-    }
-
-    const parsed = parseJsonc<Record<string, unknown>>(raw);
-    const isLegacyRulesShape =
-      parsed !== null &&
-      typeof parsed === 'object' &&
-      !Array.isArray(parsed) &&
-      ('maxFanIn' in parsed ||
-        'maxFanOut' in parsed ||
-        'maxSnapshotBytes' in parsed ||
-        'layerBoundaries' in parsed ||
-        'allowOrphans' in parsed);
-
-    if (isLegacyRulesShape) {
-      return { rulesConfig: parsed as RulesConfig };
-    }
-
-    const syneConfig = parseSyneConfig(parsed);
-    return { syneConfig, rulesConfig: syneConfigToRulesConfig(syneConfig) };
-  }
-
-  const [loadedSyne, legacyRules] = await Promise.all([
-    loadSyneConfig(rootDir),
-    loadRulesConfigIfPresent(resolveTargetPath(rootDir, '.syne/rules.json')),
-  ]);
-  const syneRules = loadedSyne ? syneConfigToRulesConfig(loadedSyne.config) : undefined;
-  const mergedRules =
-    legacyRules || syneRules ? { ...legacyRules, ...syneRules } : undefined;
-  return {
-    syneConfig: loadedSyne?.config,
-    rulesConfig: mergedRules,
-  };
-}
-
 async function resolveContextWithFileFallback(
   rootDir: string,
   snapshot: Snapshot,
@@ -146,31 +85,35 @@ async function resolveContextWithFileFallback(
   try {
     return extractContext(snapshot, { target, depth, maxTokens });
   } catch (err) {
-    const files = await discoverRepoFiles(rootDir);
-    const needle = target.trim().toLowerCase();
-    const matchedFile = files.find((f) => {
-      const lower = f.toLowerCase();
-      const base = path.posix.basename(lower);
-      const stem = path.posix.basename(lower, path.posix.extname(lower));
-      return lower === needle || base === needle || stem === needle || lower.includes(needle);
-    });
-
-    if (!matchedFile) {
-      throw err;
-    }
-
-    const moduleId = deriveModuleId(
-      matchedFile,
-      snapshot.moduleGraph.collapsedDepth ?? 2,
-    );
+    const resolved = await findMatchingFileModule(rootDir, snapshot, target);
+    if (!resolved) throw err;
     const slice = extractContext(snapshot, {
-      target: moduleId,
+      target: resolved.moduleId,
       depth,
       maxTokens,
     });
     return {
       ...slice,
-      target: `${target} (${normalizePosixPath(matchedFile)} -> ${moduleId})`,
+      target: `${target} (${normalizePosixPath(resolved.matchedFile)} -> ${resolved.moduleId})`,
+    };
+  }
+}
+
+async function resolveImpactWithFileFallback(
+  rootDir: string,
+  snapshot: Snapshot,
+  target: string,
+  depth: number,
+) {
+  try {
+    return analyzeImpact(snapshot, { target, depth });
+  } catch (err) {
+    const resolved = await findMatchingFileModule(rootDir, snapshot, target);
+    if (!resolved) throw err;
+    const report = analyzeImpact(snapshot, { target: resolved.moduleId, depth });
+    return {
+      ...report,
+      target: `${target} (${normalizePosixPath(resolved.matchedFile)} -> ${resolved.moduleId})`,
     };
   }
 }
@@ -209,7 +152,7 @@ export function createProgram(): Command {
         try {
           const startedAt = performance.now();
           const rootDir = path.resolve(targetPath ?? '.');
-          const { syneConfig, rulesConfig } = await loadCliConfig(rootDir);
+          const { syneConfig, rulesConfig } = await loadEffectiveConfig(rootDir);
           const maxDepth =
             opts.maxDepth !== undefined ? Number.parseInt(opts.maxDepth, 10) : undefined;
           const validMaxDepth =
@@ -296,7 +239,7 @@ export function createProgram(): Command {
             return;
           }
 
-          const { syneConfig } = await loadCliConfig(rootDir);
+          const { syneConfig } = await loadEffectiveConfig(rootDir);
           const current = await scanRepository(rootDir, {
             config: syneConfig,
             graphOptions:
@@ -340,7 +283,7 @@ export function createProgram(): Command {
           const startedAt = performance.now();
           const rootDir = path.resolve(targetPath ?? '.');
           const snapshotPath = resolveTargetPath(rootDir, opts.snapshot);
-          const { syneConfig, rulesConfig } = await loadCliConfig(rootDir, opts.config);
+          const { syneConfig, rulesConfig } = await loadEffectiveConfig(rootDir, opts.config);
 
           let snapshot: Snapshot;
           let snapshotBytes: number;
@@ -408,6 +351,101 @@ export function createProgram(): Command {
         }
       },
     );
+
+  program
+    .command('impact <target> [path]')
+    .description('Compute blast radius (reverse dependents, routes, entry points) for a module, workspace, route, or model')
+    .option('-s, --snapshot <file>', 'Snapshot file path', '.syne/snapshot.json')
+    .option('-d, --depth <n>', 'Reverse BFS traversal depth', '3')
+    .option('--json', 'Print structured blast radius report as JSON')
+    .option('--markdown', 'Print compact AI-ready markdown (<800 tokens)')
+    .option('--live', 'Run a live in-memory scan instead of reading persisted snapshot')
+    .action(
+      async (
+        target: string,
+        targetPath: string | undefined,
+        opts: {
+          snapshot: string;
+          depth: string;
+          json?: boolean;
+          markdown?: boolean;
+          live?: boolean;
+        },
+      ) => {
+        try {
+          const rootDir = path.resolve(targetPath ?? '.');
+          const snapshotPath = resolveTargetPath(rootDir, opts.snapshot);
+          const parsedDepth = Number.parseInt(opts.depth ?? '3', 10);
+          const depth = Number.isFinite(parsedDepth) && parsedDepth >= 1 ? parsedDepth : 3;
+
+          const loaded = opts.live ? null : await loadSnapshotIfPresent(snapshotPath);
+          let snapshot: Snapshot;
+          if (loaded) {
+            snapshot = loaded.snapshot;
+          } else {
+            const { syneConfig } = await loadEffectiveConfig(rootDir);
+            snapshot = await scanRepository(rootDir, { config: syneConfig });
+          }
+
+          const report = await resolveImpactWithFileFallback(rootDir, snapshot, target, depth);
+          console.log(
+            formatImpactReport(report, {
+              json: opts.json,
+              markdown: opts.markdown,
+            }),
+          );
+        } catch (err) {
+          console.error(pc.red(`syne impact failed: ${(err as Error).message}`));
+          process.exitCode = 1;
+        }
+      },
+    );
+
+  program
+    .command('init [path]')
+    .description('Onboard repository: generate syne.config.json, install AI agent skill, and print MCP config')
+    .option('-a, --agent <agent>', 'Target AI agent (antigravity|claude|cursor|codex|all)')
+    .option('-y, --yes', 'Accept defaults without prompting')
+    .option('-f, --force', 'Overwrite existing syne.config.json and skill files')
+    .option('--json', 'Print structured onboarding summary as JSON')
+    .action(
+      async (
+        targetPath: string | undefined,
+        opts: {
+          agent?: string;
+          yes?: boolean;
+          force?: boolean;
+          json?: boolean;
+        },
+      ) => {
+        try {
+          const rootDir = path.resolve(targetPath ?? '.');
+          const result = await runInit({
+            rootDir,
+            agent: opts.agent as AgentOption | undefined,
+            yes: opts.yes,
+            force: opts.force,
+          });
+          console.log(formatInitResult(result, { json: opts.json }));
+        } catch (err) {
+          console.error(pc.red(`syne init failed: ${(err as Error).message}`));
+          process.exitCode = 1;
+        }
+      },
+    );
+
+  program
+    .command('mcp')
+    .description('Start built-in MCP server over stdio')
+    .option('-r, --root <dir>', 'Default repository root directory', '.')
+    .action(async (opts: { root: string }) => {
+      try {
+        await startMcpServer({ rootDir: path.resolve(opts.root ?? '.') });
+      } catch (err) {
+        process.stderr.write(`syne mcp failed: ${(err as Error).message}\n`);
+        process.exitCode = 1;
+      }
+    });
 
   return program;
 }

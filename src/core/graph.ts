@@ -471,6 +471,7 @@ export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
   const mergedFrameworks = new Set<string>([
     ...input.infraResult.meta.frameworks,
     ...input.routeResult.detectedFrameworks,
+    ...(input.schemaResult.detectedFrameworks ?? []),
   ]);
   for (const model of input.schemaResult.models) {
     if (model.source.endsWith('.prisma')) {
@@ -687,4 +688,32 @@ export function extractContext(snapshot: Snapshot, query: ContextQuery): Context
     services,
     truncated,
   };
+}
+
+/** Matches a file path/stem target against discovered repo files and returns its owning module ID. */
+export async function findMatchingFileModule(
+  rootDir: string,
+  snapshot: Snapshot,
+  target: string,
+): Promise<{ matchedFile: string; moduleId: string } | null> {
+  const needle = target.trim().toLowerCase();
+  if (!needle) return null;
+
+  const files = await discoverRepoFiles(rootDir);
+  const matchedFile = files.find((f) => {
+    const lower = f.toLowerCase();
+    const lastSlash = lower.lastIndexOf('/');
+    const base = lastSlash >= 0 ? lower.slice(lastSlash + 1) : lower;
+    const dotIdx = base.lastIndexOf('.');
+    const stem = dotIdx > 0 ? base.slice(0, dotIdx) : base;
+    return lower === needle || base === needle || stem === needle || lower.includes(needle);
+  });
+  if (!matchedFile) return null;
+
+  const normalizedFile = normalizePosixPath(matchedFile);
+  const moduleId =
+    snapshot.moduleGraph.granularity === 'file'
+      ? normalizedFile
+      : deriveModuleId(normalizedFile, snapshot.moduleGraph.collapsedDepth ?? 2);
+  return { matchedFile: normalizedFile, moduleId };
 }

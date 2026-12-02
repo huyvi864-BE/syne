@@ -316,23 +316,27 @@ syne/
 ├── tsup.config.ts              # ESM bundle build (tsup); .d.ts emitted via tsc -p tsconfig.build.json
 ├── vitest.config.ts            # Unit test runner config
 ├── src/
-│   ├── cli.ts                  # Commander CLI definition (scan, diff, check, context)
+│   ├── cli.ts                  # Commander CLI definition (scan, diff, check, context, impact, init, mcp)
 │   ├── index.ts                # Public library exports
 │   ├── config/
 │   │   └── load.ts             # syne.config.json Zod loader, thresholds, custom layers & glob matcher
+│   ├── mcp/
+│   │   └── server.ts           # Built-in stdio MCP server (5 architecture tools)
 │   ├── schema/
 │   │   └── snapshot.ts         # Zod schemas, TS types, deterministic canonicalizer
 │   ├── scanners/
 │   │   ├── files.ts            # File discovery, safe reads, comment strippers, module paths
 │   │   ├── infra.ts            # Compose, Dockerfile, package.json, .env.example (keys only)
-│   │   ├── routes.ts           # Next.js App Router, Express, FastAPI endpoint discovery
-│   │   ├── schema.ts           # Prisma & SQL model extraction
+│   │   ├── routes.ts           # Next.js App Router, Express, Fastify, Hono, NestJS, FastAPI routes
+│   │   ├── schema.ts           # Prisma, SQL, Drizzle, Mongoose, SQLAlchemy model extraction
 │   │   ├── tsconfig.ts         # JSONC parser, tsconfig/jsconfig extends & alias resolver
 │   │   ├── workspace.ts        # Monorepo discovery (pnpm/npm/yarn) & cross-package resolver
 │   │   └── imports.ts          # Lightweight TS/JS & Python import/alias extractor
 │   ├── core/
 │   │   ├── graph.ts            # Module aggregation, Tarjan SCC cycles, N-hop context
 │   │   ├── drift.ts            # Snapshot-vs-live diffing engine
+│   │   ├── impact.ts           # Reverse-BFS multi-hop blast radius analyzer
+│   │   ├── init.ts             # 1-touch agent onboarding (config, skill/rules copy, MCP snippet)
 │   │   └── rules.ts            # Architecture & custom forbidden-import rule evaluator
 │   └── renderers/
 │       ├── mermaid.ts          # Anti-clutter Mermaid diagram renderer
@@ -400,3 +404,23 @@ Starting in **v0.2**, `syne` extends its deterministic single-repo architecture 
   - `rules.allowOrphans` & `rules.severities`: optional orphan exemptions and severity overrides.
 - **Reporting (`forbidden-imports`):**
   - Violations emit `ruleId: "forbidden-imports"` (default severity `"error"`) in both `syne check` and `syne scan` rule tables and deduct from the Architecture Health score just like `layer-boundaries`. Edges already covered by a custom `forbiddenImports` rule are not double-reported by default `layer-boundaries`.
+
+### 7.3 Blast Radius Analysis (`syne impact <target>`)
+- **Engine (`src/core/impact.ts`):**
+  - Accepts a module ID/path, file path, workspace package name, API route path (`METHOD /path` or `/path`), or data model name.
+  - Performs cycle-safe reverse BFS up to `--depth <n>` (default `3`), separating `directDependents` (`hop 1`) from `transitiveDependents` (`hop 2..n`) with dependency paths, `affectedRoutes`, `affectedEntryPoints`, `affectedModels`, and `riskLevel` (`LOW`, `MEDIUM`, `HIGH`, `CRITICAL`).
+  - Supports `--json`, `--markdown` (<800 tokens for AI pre-refactor planning), and `--live`.
+
+### 7.4 Expanded Stack Parsers (Lightweight Static Extractors)
+- **Routes (`src/scanners/routes.ts`):** Adds **Hono** (including `basePath(...)`, chained routes, `.on(...)`, and same-file/cross-file `.route(...)` sub-app mounts) and **NestJS** (`@Controller(...)` + HTTP method decorators).
+- **Schemas (`src/scanners/schema.ts`):** Adds **Drizzle ORM** (`pgTable`/`mysqlTable`/`sqliteTable` + `.references(...)`), **Mongoose** (`new Schema(...)` / `mongoose.model(...)` + `ref`), and **SQLAlchemy** (`__tablename__ = ...` + `Column`/`mapped_column` + `ForeignKey(...)`).
+
+### 7.5 1-Touch Onboarding (`syne init`)
+- **Engine (`src/core/init.ts`):**
+  - Supports `--agent <antigravity|claude|cursor|codex|all>`, `--yes`, `--force`, and `--json`.
+  - Suggests a starter `syne.config.json` from detected repo folders or monorepo workspaces, copies `SKILL.md` / `.mdc` rules without overwriting existing files unless `--force` is specified, and prints a ready-to-paste `mcpServers` JSON snippet.
+
+### 7.6 Built-in MCP Server (`syne mcp`)
+- **Stdio Transport (`src/mcp/server.ts`):**
+  - Uses `@modelcontextprotocol/sdk` (`McpServer` + `StdioServerTransport`) with `console.*` redirected strictly to `stderr` so `stdout` carries pure JSON-RPC frames only.
+  - Exposes 5 token-optimized tools: `syne_scan`, `syne_check`, `syne_diff`, `syne_context`, and `syne_impact`.
