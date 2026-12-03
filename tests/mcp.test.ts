@@ -179,7 +179,7 @@ describe('MCP stdio server (`syne mcp`)', () => {
         true,
       );
 
-      // 4. Call syne_check
+      // 4. Call syne_check and verify pinpoint edge location hints
       const checkRes = await sendRequest(4, 'tools/call', {
         name: 'syne_check',
         arguments: { live: false },
@@ -189,6 +189,23 @@ describe('MCP stdio server (`syne mcp`)', () => {
       const checkSummary = JSON.parse(checkText);
       expect(checkSummary.passed).toBe(false);
       expect(checkSummary.counts).toEqual({ errors: 1, warnings: 0 });
+      expect(checkSummary.issues[0]?.locations?.[0]).toContain('src/ui/widget.ts:1');
+
+      // 4b. Verify MCP resources/list and resources/read for syne://snapshot & syne://architecture
+      const resList = await sendRequest(10, 'resources/list', {});
+      expect(resList.error).toBeUndefined();
+      const resources = (resList.result?.resources as Array<{ uri: string }>) ?? [];
+      expect(resources.map((r) => r.uri).sort()).toEqual([
+        'syne://architecture',
+        'syne://snapshot',
+      ]);
+
+      const readSnapRes = await sendRequest(11, 'resources/read', {
+        uri: 'syne://snapshot',
+      });
+      expect(readSnapRes.error).toBeUndefined();
+      const snapResContent = (readSnapRes.result?.contents as Array<{ text: string }>)[0]?.text ?? '';
+      expect(JSON.parse(snapResContent).meta.name).toBe('mcp-test-app');
 
       // 5. Call syne_impact
       const impactRes = await sendRequest(5, 'tools/call', {

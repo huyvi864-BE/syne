@@ -6,8 +6,10 @@ import {
   SNAPSHOT_SCHEMA_VERSION,
   detectCycles,
   evaluateRules,
+  extractContext,
   parseSnapshot,
   scanRepository,
+  scanRepositoryWithDetails,
   serializeSnapshot,
   type ModuleGraph,
   type Snapshot,
@@ -300,5 +302,88 @@ describe('evaluateRules', () => {
         .filter((i) => i.ruleId === 'no-orphan-modules')
         .flatMap((i) => i.targets),
     ).toEqual(['src/mixed-config-and-dead', 'src/unused-domain']);
+  });
+
+  it('ignores type-only cycles in detectCycles while catching runtime cycles with file:line locations', async () => {
+    const typeOnlyGraph: ModuleGraph = {
+      granularity: 'module',
+      collapsedDepth: 2,
+      nodes: [
+        { id: 'src/a', path: 'src/a', layer: 'domain', files: 1, fanIn: 1, fanOut: 1 },
+        { id: 'src/b', path: 'src/b', layer: 'domain', files: 1, fanIn: 1, fanOut: 1 },
+      ],
+      edges: [
+        { from: 'src/a', to: 'src/b', kind: 'type', weight: 1 },
+        { from: 'src/b', to: 'src/a', kind: 'type', weight: 1 },
+      ],
+    };
+    expect(detectCycles(typeOnlyGraph)).toEqual([]);
+
+    const root = await makeTempRepo();
+    await mkdir(path.join(root, 'src/ui'), { recursive: true });
+    await mkdir(path.join(root, 'src/data'), { recursive: true });
+    await writeFile(path.join(root, 'package.json'), JSON.stringify({ name: 'loc-app' }));
+    await writeFile(
+      path.join(root, 'src/ui/page.ts'),
+      [
+        '// comment line',
+        "import { fetchRow } from '../data/repo.js';",
+        'export const renderPage = () => fetchRow();',
+      ].join('\n'),
+    );
+    await writeFile(
+      path.join(root, 'src/data/repo.ts'),
+      [
+        "import { renderPage } from '../ui/page.js';",
+        'export const fetchRow = () => renderPage();',
+      ].join('\n'),
+    );
+
+    const { snapshot, edgeSamples } = await scanRepositoryWithDetails(root);
+    const result = evaluateRules(snapshot, { edgeSamples });
+    const cycleIssue = result.issues.find((i) => i.ruleId === 'no-circular-deps');
+    const boundaryIssues = result.issues.filter((i) => i.ruleId === 'layer-boundaries');
+
+    expect(cycleIssue?.locations).toBeDefined();
+    expect(cycleIssue?.locations?.some((loc) => loc.includes('src/data/repo.ts:1'))).toBe(true);
+    expect(boundaryIssues.length).toBeGreaterThanOrEqual(1);
+    expect(
+      boundaryIssues.some((b) =>
+        b.locations?.some((loc) => loc.includes('src/ui/page.ts:2')),
+      ),
+    ).toBe(true);
+  });
+
+  it('resolves exact context targets ahead of partial module substring matches', () => {
+    const snap = wrapGraph(
+      makeGraph(
+        [
+          { id: 'src/orders', layer: 'domain', fanIn: 1, fanOut: 1 },
+          { id: 'src/db', layer: 'data', fanIn: 1, fanOut: 0 },
+          { id: 'packages/db', layer: 'data', fanIn: 1, fanOut: 0 },
+        ],
+        [{ from: 'src/orders', to: 'src/db' }],
+      ),
+    );
+    snap.workspaces = [{ name: '@acme/db', path: 'packages/db' }];
+    snap.dataModels = [
+      {
+        name: 'Order',
+        kind: 'model',
+        fields: [{ name: 'id', type: 'String', key: 'pk' }],
+        relations: [],
+        source: 'src/db/schema.ts',
+      },
+    ];
+
+    const modelSlice = extractContext(snap, { target: 'Order', depth: 1, maxTokens: 800 });
+    expect(modelSlice.resolvedKind).toBe('model');
+    expect(modelSlice.matchedIds).toEqual(['Order']);
+    expect(modelSlice.seedModules).toEqual(['src/db']);
+
+    const wsSlice = extractContext(snap, { target: '@acme/db', depth: 1, maxTokens: 800 });
+    expect(wsSlice.resolvedKind).toBe('workspace');
+    expect(wsSlice.matchedIds).toEqual(['@acme/db']);
+    expect(wsSlice.seedModules).toEqual(['packages/db']);
   });
 });

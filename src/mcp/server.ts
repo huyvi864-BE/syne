@@ -3,12 +3,14 @@ import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { loadEffectiveConfig } from '../config/load.js';
-import { diffSnapshots } from '../core/drift.js';
+import { loadEffectiveConfig, type SyneConfig } from '../config/load.js';
+import { diffSnapshots, loadSnapshotFromGitRef } from '../core/drift.js';
 import {
+  collectEdgeSamplesForSnapshot,
   extractContext,
   findMatchingFileModule,
-  scanRepository,
+  scanRepositoryWithDetails,
+  type EdgeSample,
 } from '../core/graph.js';
 import { analyzeImpact } from '../core/impact.js';
 import { evaluateRules } from '../core/rules.js';
@@ -19,6 +21,7 @@ import {
   formatImpactReport,
 } from '../renderers/terminal.js';
 import {
+  SYNE_VERSION,
   compareAscii,
   normalizePosixPath,
   parseSnapshot,
@@ -30,7 +33,7 @@ export interface McpServerStartOptions {
   rootDir?: string;
 }
 
-const SYNE_MCP_VERSION = '0.2.0';
+const SYNE_MCP_VERSION = SYNE_VERSION;
 
 function resolveMcpRoot(defaultRoot: string, rawPath?: string): string {
   if (!rawPath || !rawPath.trim()) return path.resolve(defaultRoot);
@@ -62,22 +65,22 @@ async function loadSnapshotIfPresent(
   }
 }
 
-async function loadOrScanSnapshot(
-  rootDir: string,
-  snapshotRelOrAbs = '.syne/snapshot.json',
-  live = false,
-): Promise<{ snapshot: Snapshot; bytes: number }> {
-  if (!live) {
-    const loaded = await loadSnapshotIfPresent(resolveUnderRoot(rootDir, snapshotRelOrAbs));
-    if (loaded) return loaded;
-  }
-  const { syneConfig } = await loadEffectiveConfig(rootDir);
-  const snapshot = await scanRepository(rootDir, { config: syneConfig });
-  const serialized = serializeSnapshot(snapshot);
-  return {
-    snapshot,
-    bytes: Buffer.byteLength(serialized, 'utf8'),
-  };
+const SCAN_CACHE_TTL_MS = 2500;
+
+interface CachedScanEntry {
+  configKey: string;
+  snapshot: Snapshot;
+  edgeSamples: Record<string, EdgeSample[]>;
+  bytes: number;
+  timestamp: number;
+}
+
+function makeConfigCacheKey(syneConfig: SyneConfig | undefined, maxDepthOverride?: number): string {
+  return JSON.stringify({
+    ignore: syneConfig?.ignore ?? [],
+    layers: syneConfig?.layers ?? {},
+    maxDepth: maxDepthOverride ?? syneConfig?.maxDepth ?? null,
+  });
 }
 
 function toolTextResult(text: string) {
@@ -93,14 +96,141 @@ function toolErrorResult(message: string) {
   };
 }
 
-/** Creates an MCP server exposing Syne's 5 token-efficient architecture tools. */
+/** Creates an MCP server exposing Syne's 5 architecture tools and 2 read-only architecture resources. */
 export function createSyneMcpServer(options: McpServerStartOptions = {}): McpServer {
   const defaultRoot = path.resolve(options.rootDir ?? '.');
+  const liveCache = new Map<string, CachedScanEntry>();
 
   const server = new McpServer({
     name: 'syne',
     version: SYNE_MCP_VERSION,
   });
+
+  const getCachedLiveScan = async (
+    rootDir: string,
+    syneConfig: SyneConfig | undefined,
+    maxDepthOverride?: number,
+    forceFresh = false,
+  ): Promise<{ snapshot: Snapshot; edgeSamples: Record<string, EdgeSample[]>; bytes: number }> => {
+    const configKey = makeConfigCacheKey(syneConfig, maxDepthOverride);
+    const now = Date.now();
+    if (!forceFresh) {
+      const existing = liveCache.get(rootDir);
+      if (
+        existing &&
+        existing.configKey === configKey &&
+        now - existing.timestamp < SCAN_CACHE_TTL_MS
+      ) {
+        return {
+          snapshot: existing.snapshot,
+          edgeSamples: existing.edgeSamples,
+          bytes: existing.bytes,
+        };
+      }
+    }
+
+    const { snapshot, edgeSamples } = await scanRepositoryWithDetails(rootDir, {
+      config: syneConfig,
+      graphOptions: maxDepthOverride !== undefined ? { maxDepth: maxDepthOverride } : undefined,
+    });
+    const bytes = Buffer.byteLength(serializeSnapshot(snapshot), 'utf8');
+    liveCache.set(rootDir, {
+      configKey,
+      snapshot,
+      edgeSamples,
+      bytes,
+      timestamp: Date.now(),
+    });
+    return { snapshot, edgeSamples, bytes };
+  };
+
+  const getSnapshotAndSamples = async (
+    rootDir: string,
+    syneConfig: SyneConfig | undefined,
+    live: boolean,
+    snapshotRelOrAbs = '.syne/snapshot.json',
+  ): Promise<{
+    snapshot: Snapshot;
+    edgeSamples?: Record<string, EdgeSample[]>;
+    bytes: number;
+    fromDisk: boolean;
+  }> => {
+    if (!live) {
+      const loaded = await loadSnapshotIfPresent(resolveUnderRoot(rootDir, snapshotRelOrAbs));
+      if (loaded) {
+        return {
+          snapshot: loaded.snapshot,
+          bytes: loaded.bytes,
+          fromDisk: true,
+        };
+      }
+    }
+    const scanned = await getCachedLiveScan(rootDir, syneConfig);
+    return { ...scanned, fromDisk: false };
+  };
+
+  server.registerResource(
+    'syne-snapshot',
+    'syne://snapshot',
+    {
+      title: 'Syne Architecture Snapshot',
+      description: 'Deterministic .syne/snapshot.json describing modules, edges, routes, models, infra, and workspaces.',
+      mimeType: 'application/json',
+    },
+    async (uri) => {
+      const { syneConfig } = await loadEffectiveConfig(defaultRoot);
+      const { snapshot } = await getSnapshotAndSamples(defaultRoot, syneConfig, false);
+      return {
+        contents: [
+          {
+            uri: uri.href,
+            mimeType: 'application/json',
+            text: serializeSnapshot(snapshot),
+          },
+        ],
+      };
+    },
+  );
+
+  server.registerResource(
+    'syne-architecture',
+    'syne://architecture',
+    {
+      title: 'Syne Architecture Document',
+      description: 'ARCHITECTURE.md containing Mermaid Container and Module Dependency diagrams.',
+      mimeType: 'text/markdown',
+    },
+    async (uri) => {
+      const docPath = path.join(defaultRoot, 'ARCHITECTURE.md');
+      let text: string | null = null;
+      try {
+        text = await readFile(docPath, 'utf8');
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+          throw err;
+        }
+      }
+
+      if (text === null) {
+        const { syneConfig } = await loadEffectiveConfig(defaultRoot);
+        const { snapshot } = await getSnapshotAndSamples(defaultRoot, syneConfig, false);
+        text = renderArchitectureDoc(snapshot, {
+          maxDepth: syneConfig?.maxDepth,
+          customLayers: syneConfig?.layers,
+        });
+      }
+
+      return {
+        contents: [
+          {
+            uri: uri.href,
+            mimeType: 'text/markdown',
+            text,
+          },
+        ],
+      };
+    },
+  );
 
   server.registerTool(
     'syne_scan',
@@ -118,14 +248,20 @@ export function createSyneMcpServer(options: McpServerStartOptions = {}): McpSer
       try {
         const startedAt = performance.now();
         const rootDir = resolveMcpRoot(defaultRoot, targetPath);
+        liveCache.delete(rootDir);
         const { syneConfig, rulesConfig } = await loadEffectiveConfig(rootDir);
-        const snapshot = await scanRepository(rootDir, {
-          config: syneConfig,
-          graphOptions: maxDepth !== undefined ? { maxDepth } : undefined,
-        });
+        const { snapshot, edgeSamples, bytes: snapshotBytes } = await getCachedLiveScan(
+          rootDir,
+          syneConfig,
+          maxDepth,
+          true,
+        );
         const snapshotJson = serializeSnapshot(snapshot);
-        const snapshotBytes = Buffer.byteLength(snapshotJson, 'utf8');
-        const checkResult = evaluateRules(snapshot, rulesConfig, snapshotBytes);
+        const checkResult = evaluateRules(
+          snapshot,
+          { ...rulesConfig, edgeSamples },
+          snapshotBytes,
+        );
         const health = computeHealthScore(snapshot, checkResult);
 
         const snapshotPath = path.join(rootDir, '.syne', 'snapshot.json');
@@ -134,7 +270,10 @@ export function createSyneMcpServer(options: McpServerStartOptions = {}): McpSer
           await mkdir(path.dirname(snapshotPath), { recursive: true });
           await writeFile(snapshotPath, snapshotJson, 'utf8');
           if (writeDoc !== false) {
-            const docContent = renderArchitectureDoc(snapshot, { maxDepth });
+            const docContent = renderArchitectureDoc(snapshot, {
+              maxDepth: maxDepth ?? syneConfig?.maxDepth,
+              customLayers: syneConfig?.layers,
+            });
             await writeFile(docPath, docContent, 'utf8');
           }
         }
@@ -200,23 +339,32 @@ export function createSyneMcpServer(options: McpServerStartOptions = {}): McpSer
         const rootDir = resolveMcpRoot(defaultRoot, targetPath);
         const { syneConfig, rulesConfig } = await loadEffectiveConfig(rootDir, configOpt);
 
-        let snapshot: Snapshot;
-        let snapshotBytes: number;
-        if (live === false) {
-          const loaded = await loadSnapshotIfPresent(path.join(rootDir, '.syne', 'snapshot.json'));
-          if (loaded) {
-            snapshot = loaded.snapshot;
-            snapshotBytes = loaded.bytes;
-          } else {
-            snapshot = await scanRepository(rootDir, { config: syneConfig });
-            snapshotBytes = Buffer.byteLength(serializeSnapshot(snapshot), 'utf8');
-          }
-        } else {
-          snapshot = await scanRepository(rootDir, { config: syneConfig });
-          snapshotBytes = Buffer.byteLength(serializeSnapshot(snapshot), 'utf8');
-        }
+        const { snapshot, edgeSamples, bytes: snapshotBytes, fromDisk } =
+          await getSnapshotAndSamples(rootDir, syneConfig, live !== false);
 
-        const result = evaluateRules(snapshot, rulesConfig, snapshotBytes);
+        let result = evaluateRules(
+          snapshot,
+          edgeSamples ? { ...rulesConfig, edgeSamples } : rulesConfig,
+          snapshotBytes,
+        );
+        const needsLocations =
+          fromDisk &&
+          result.issues.some(
+            (issue) =>
+              issue.ruleId === 'forbidden-imports' ||
+              issue.ruleId === 'layer-boundaries' ||
+              issue.ruleId === 'no-circular-deps',
+          );
+        if (needsLocations) {
+          const collected = await collectEdgeSamplesForSnapshot(rootDir, snapshot, {
+            config: syneConfig,
+          });
+          result = evaluateRules(
+            snapshot,
+            { ...rulesConfig, edgeSamples: collected },
+            snapshotBytes,
+          );
+        }
         const health = computeHealthScore(snapshot, result);
         const passed = result.passed && !(strict && result.counts.warnings > 0);
 
@@ -244,7 +392,7 @@ export function createSyneMcpServer(options: McpServerStartOptions = {}): McpSer
     'syne_diff',
     {
       description:
-        'Detect breaking, structural, and minor architecture drift by comparing live code against the baseline .syne/snapshot.json.',
+        'Detect breaking, structural, and minor architecture drift by comparing live code against persisted .syne/snapshot.json or a git ref baseline.',
       inputSchema: {
         path: z.string().optional().describe('Repository path (defaults to server root).'),
         snapshot: z
@@ -252,28 +400,36 @@ export function createSyneMcpServer(options: McpServerStartOptions = {}): McpSer
           .optional()
           .default('.syne/snapshot.json')
           .describe('Baseline snapshot file path.'),
+        baseRef: z
+          .string()
+          .optional()
+          .describe('Optional git reference baseline (e.g. main, HEAD~1) instead of working-tree snapshot file.'),
       },
     },
-    async ({ path: targetPath, snapshot: snapshotOpt }) => {
+    async ({ path: targetPath, snapshot: snapshotOpt, baseRef }) => {
       try {
         const rootDir = resolveMcpRoot(defaultRoot, targetPath);
         const snapshotPath = resolveUnderRoot(rootDir, snapshotOpt ?? '.syne/snapshot.json');
-        const baseline = await loadSnapshotIfPresent(snapshotPath);
-        if (!baseline) {
-          return toolErrorResult(
-            `Baseline snapshot not found at ${snapshotPath}. Run syne_scan first.`,
-          );
+        let baselineSnapshot: Snapshot;
+        if (baseRef) {
+          baselineSnapshot = await loadSnapshotFromGitRef(rootDir, baseRef, snapshotPath);
+        } else {
+          const loaded = await loadSnapshotIfPresent(snapshotPath);
+          if (!loaded) {
+            return toolErrorResult(
+              `Baseline snapshot not found at ${snapshotPath}. Run syne_scan first.`,
+            );
+          }
+          baselineSnapshot = loaded.snapshot;
         }
 
         const { syneConfig } = await loadEffectiveConfig(rootDir);
-        const current = await scanRepository(rootDir, {
-          config: syneConfig,
-          graphOptions:
-            baseline.snapshot.moduleGraph.collapsedDepth !== undefined
-              ? { maxDepth: baseline.snapshot.moduleGraph.collapsedDepth }
-              : undefined,
-        });
-        const report = diffSnapshots(baseline.snapshot, current);
+        const { snapshot: current } = await getCachedLiveScan(
+          rootDir,
+          syneConfig,
+          baselineSnapshot.moduleGraph.collapsedDepth,
+        );
+        const report = diffSnapshots(baselineSnapshot, current);
         const maxItems = 40;
 
         return toolTextResult(
@@ -320,7 +476,8 @@ export function createSyneMcpServer(options: McpServerStartOptions = {}): McpSer
     async ({ target, path: targetPath, depth, maxTokens, format, live }) => {
       try {
         const rootDir = resolveMcpRoot(defaultRoot, targetPath);
-        const { snapshot } = await loadOrScanSnapshot(rootDir, '.syne/snapshot.json', live);
+        const { syneConfig } = await loadEffectiveConfig(rootDir);
+        const { snapshot } = await getSnapshotAndSamples(rootDir, syneConfig, live === true);
         const effectiveDepth = depth ?? 1;
         const effectiveTokens = maxTokens ?? 800;
 
@@ -332,7 +489,12 @@ export function createSyneMcpServer(options: McpServerStartOptions = {}): McpSer
             maxTokens: effectiveTokens,
           });
         } catch (err) {
-          const fallback = await findMatchingFileModule(rootDir, snapshot, target);
+          const fallback = await findMatchingFileModule(
+            rootDir,
+            snapshot,
+            target,
+            syneConfig?.ignore,
+          );
           if (!fallback) throw err;
           slice = {
             ...extractContext(snapshot, {
@@ -372,14 +534,20 @@ export function createSyneMcpServer(options: McpServerStartOptions = {}): McpSer
     async ({ target, path: targetPath, depth, format, live }) => {
       try {
         const rootDir = resolveMcpRoot(defaultRoot, targetPath);
-        const { snapshot } = await loadOrScanSnapshot(rootDir, '.syne/snapshot.json', live);
+        const { syneConfig } = await loadEffectiveConfig(rootDir);
+        const { snapshot } = await getSnapshotAndSamples(rootDir, syneConfig, live === true);
         const effectiveDepth = depth ?? 3;
 
         let report;
         try {
           report = analyzeImpact(snapshot, { target, depth: effectiveDepth });
         } catch (err) {
-          const fallback = await findMatchingFileModule(rootDir, snapshot, target);
+          const fallback = await findMatchingFileModule(
+            rootDir,
+            snapshot,
+            target,
+            syneConfig?.ignore,
+          );
           if (!fallback) throw err;
           report = {
             ...analyzeImpact(snapshot, { target: fallback.moduleId, depth: effectiveDepth }),

@@ -15,7 +15,7 @@ Compatible with **Antigravity**, **Claude Code**, **Codex CLI**, and **Cursor**.
 ## Golden Rule: MCP First, CLI Fallback, Never Blind-Scan
 
 Before grepping or reading dozens of files across a codebase:
-1. **Prefer Syne MCP tools** when the `syne` MCP server is connected in your environment (`syne_impact`, `syne_context`, `syne_check`, `syne_diff`, `syne_scan`). They return compact token-optimized payloads directly.
+1. **Prefer Syne MCP tools & resources** when the `syne` MCP server is connected in your environment (`syne_impact`, `syne_context`, `syne_check`, `syne_diff`, `syne_scan`, plus read-only resources `syne://snapshot` and `syne://architecture`). They return compact token-optimized payloads directly.
 2. **Fall back to CLI (`npx syne-cli ...`)** or read `.syne/snapshot.json` directly when MCP is unavailable. Run `npx syne-cli scan` first if `.syne/snapshot.json` is missing or stale.
 3. **Never touch real secrets:** never read `.env` or `.env.*` files — `syne` safely extracts key names from `.env.example` only.
 
@@ -26,10 +26,11 @@ Before grepping or reading dozens of files across a codebase:
 | Goal | MCP Tool (Preferred) | CLI Fallback |
 | :--- | :--- | :--- |
 | **Pre-refactor blast radius** | `syne_impact` (`target`, `depth`, `format: "markdown"`) | `npx syne-cli impact <target> --markdown` |
-| **Focused module/route context** | `syne_context` (`target`, `depth`, `maxTokens: 800`) | `npx syne-cli context <target>` |
+| **Focused module/route/workspace context** | `syne_context` (`target`, `depth`, `maxTokens: 800`, `live`) | `npx syne-cli context <target> --live` |
 | **Rule & boundary validation** | `syne_check` (`live: true`) | `npx syne-cli check --live` |
-| **PR / drift inspection** | `syne_diff` | `npx syne-cli diff` |
-| **Refresh snapshot & Mermaid** | `syne_scan` | `npx syne-cli scan` |
+| **PR / git-ref drift inspection** | `syne_diff` (`baseRef?: "main"`) | `npx syne-cli diff --base main` |
+| **Refresh snapshot & Mermaid** | `syne_scan` | `npx syne-cli scan --group-by workspace` |
+| **Read baseline architecture** | MCP Resource `syne://snapshot` / `syne://architecture` | `.syne/snapshot.json` / `ARCHITECTURE.md` |
 
 ---
 
@@ -47,7 +48,7 @@ Use when asked to review codebase health, coupling, monorepo boundaries, or scal
 
 1. Call **`syne_scan`** and **`syne_check`** (or `npx syne-cli scan && npx syne-cli check --json`), then inspect `.syne/snapshot.json` (including `workspaces` for monorepos and any `syne.config.json` `layers` / `forbiddenImports`).
 2. **Bottlenecks & Coupling:** Inspect `no-circular-deps` cycles, God modules (`fanIn > 8`), and high fan-out hubs (`fanOut > 10`).
-3. **Leaky Layer Boundaries:** Flag built-in `layer-boundaries` violations (e.g. `ui -> data/infra`, `domain -> ui/api`) and custom `forbidden-imports` rules defined in `syne.config.json`.
+3. **Leaky Layer Boundaries:** Flag built-in `layer-boundaries` violations (e.g. `ui -> data/infra`, `domain -> ui/api`) and custom `forbidden-imports` rules defined in `syne.config.json`, inspecting reported `locations` (`↳ fromFile:line -> specifier`) for pinpoint edits.
 4. **Over-Engineering:** Identify single-file pass-through wrappers, orphaned modules (`no-orphan-modules`), or unused `infra.services` / `infra.externalDeps`.
 5. Present a prioritized findings table citing exact module IDs, metrics (`fanIn`, `fanOut`, `files`), and minimal concrete fixes.
 

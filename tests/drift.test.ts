@@ -1,9 +1,25 @@
-import { describe, expect, it } from 'vitest';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   SNAPSHOT_SCHEMA_VERSION,
   diffSnapshots,
+  loadSnapshotFromGitRef,
+  serializeSnapshot,
   type Snapshot,
 } from '../src/index.js';
+
+const execFileAsync = promisify(execFile);
+const tempGitDirs: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(
+    tempGitDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })),
+  );
+});
 
 function makeSnapshot(): Snapshot {
   return {
@@ -188,5 +204,69 @@ describe('diffSnapshots (drift detection)', () => {
       { key: 'circularDeps', before: 0, after: 1, delta: 1 },
       { key: 'models', before: 1, after: 2, delta: 1 },
     ]);
+  });
+
+  it('detects added, moved, and removed monorepo workspaces in drift diffs', () => {
+    const baseline = makeSnapshot();
+    baseline.workspaces = [
+      { name: '@acme/db', path: 'packages/db' },
+      { name: '@acme/legacy', path: 'packages/legacy' },
+    ];
+
+    const current = makeSnapshot();
+    current.workspaces = [
+      { name: '@acme/db', path: 'libs/db' },
+      { name: '@acme/web', path: 'apps/web' },
+    ];
+
+    const report = diffSnapshots(baseline, current);
+    expect(report.status).toBe('drift');
+    expect(report.items.filter((i) => i.category === 'workspace')).toEqual([
+      {
+        category: 'workspace',
+        change: 'removed',
+        risk: 'breaking',
+        id: 'workspace:@acme/legacy',
+        summary: 'Removed workspace "@acme/legacy" (packages/legacy)',
+      },
+      {
+        category: 'workspace',
+        change: 'added',
+        risk: 'structural',
+        id: 'workspace:@acme/web',
+        summary: 'Added workspace "@acme/web" (apps/web)',
+      },
+      {
+        category: 'workspace',
+        change: 'modified',
+        risk: 'structural',
+        id: 'workspace:@acme/db',
+        summary: 'Moved workspace "@acme/db" (packages/db -> libs/db)',
+      },
+    ]);
+  });
+
+  it('loads historical baseline snapshots from a git ref via loadSnapshotFromGitRef', async () => {
+    const repo = await mkdtemp(path.join(os.tmpdir(), 'syne-git-diff-'));
+    tempGitDirs.push(repo);
+
+    await execFileAsync('git', ['init'], { cwd: repo });
+    await execFileAsync('git', ['config', 'user.email', 'test@example.com'], { cwd: repo });
+    await execFileAsync('git', ['config', 'user.name', 'Syne Test'], { cwd: repo });
+
+    const baseline = makeSnapshot();
+    const { mkdir } = await import('node:fs/promises');
+    await mkdir(path.join(repo, '.syne'), { recursive: true });
+    await writeFile(path.join(repo, '.syne/snapshot.json'), serializeSnapshot(baseline), 'utf8');
+    await execFileAsync('git', ['add', '.syne/snapshot.json'], { cwd: repo });
+    await execFileAsync('git', ['commit', '-m', 'chore: baseline snapshot'], { cwd: repo });
+
+    // Overwrite working tree file without committing
+    const modified = makeSnapshot();
+    modified.meta.name = 'changed-in-working-tree';
+    await writeFile(path.join(repo, '.syne/snapshot.json'), serializeSnapshot(modified), 'utf8');
+
+    const loaded = await loadSnapshotFromGitRef(repo, 'HEAD', '.syne/snapshot.json');
+    expect(loaded.meta.name).toBe('acme');
   });
 });

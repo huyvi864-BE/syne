@@ -1,6 +1,6 @@
 {
   "name": "syne-cli",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Fast, local-first CLI for extracting codebase architecture, detecting drift, and building token-efficient AI snapshots.",
   "author": "Vi Quang Huy",
   "license": "MIT",
@@ -33,7 +33,8 @@
     "node": ">=20.0.0"
   },
   "bin": {
-    "syne": "./dist/cli.js"
+    "syne": "dist/cli.js",
+    "syne-cli": "dist/cli.js"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

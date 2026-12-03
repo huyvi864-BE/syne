@@ -55,6 +55,7 @@ export const SyneConfigRulesSchema = z.object({
 
 export const SyneConfigSchema = z.object({
   ignore: z.array(z.string().min(1)).optional(),
+  maxDepth: z.number().int().min(1).max(8).optional(),
   thresholds: SyneThresholdsSchema.optional(),
   layers: z.record(z.string(), z.array(z.string().min(1))).optional(),
   rules: SyneConfigRulesSchema.optional(),

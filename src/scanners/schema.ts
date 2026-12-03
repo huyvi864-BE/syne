@@ -13,6 +13,7 @@ import {
   stripJsComments,
   stripPythonComments,
   stripSqlComments,
+  type ScanFileCache,
 } from './files.js';
 
 export interface SchemaScanOptions {
@@ -20,6 +21,8 @@ export interface SchemaScanOptions {
   rootDir: string;
   /** Candidate schema/migration/ORM file paths (POSIX relative to rootDir). */
   files: readonly string[];
+  /** Optional shared per-scan file cache. */
+  cache?: ScanFileCache;
 }
 
 export interface SchemaScanResult {
@@ -931,8 +934,12 @@ function extractInlineNewSchemaBody(expr: string): string | null {
   return closeBrace > 0 ? firstArg.slice(1, closeBrace) : null;
 }
 
-function parseMongooseFile(source: string, content: string): DataModel[] {
-  const stripped = stripJsComments(content);
+function parseMongooseFile(
+  source: string,
+  content: string,
+  strippedOverride?: string,
+): DataModel[] {
+  const stripped = strippedOverride ?? stripJsComments(content);
   const hasMongooseRef = /\bmongoose\b|\bSchema\.Types\.ObjectId\b|\bTypes\.ObjectId\b/.test(stripped);
   const hasSchemaOrModel = /\bSchema\s*(?:<[^>]*>)?\s*\(|\bmodel\s*(?:<[^>]*>)?\s*\(/.test(stripped);
   if (!hasMongooseRef || !hasSchemaOrModel) {
@@ -1164,8 +1171,12 @@ function parseSqlAlchemyColumnCall(
   };
 }
 
-function parseSqlAlchemyFile(source: string, content: string): DataModel[] {
-  const stripped = stripPythonComments(content);
+function parseSqlAlchemyFile(
+  source: string,
+  content: string,
+  strippedOverride?: string,
+): DataModel[] {
+  const stripped = strippedOverride ?? stripPythonComments(content);
   if (!/\b__tablename__\s*=/.test(stripped)) {
     return [];
   }
@@ -1286,7 +1297,9 @@ export async function scanSchema(options: SchemaScanOptions): Promise<SchemaScan
 
   const fileContents = await mapBounded(candidates, 24, async (file) => ({
     file,
-    content: await readTextFileSafe(options.rootDir, file),
+    content: options.cache
+      ? await options.cache.readText(file)
+      : await readTextFileSafe(options.rootDir, file),
   }));
 
   const models: DataModel[] = [];
@@ -1314,7 +1327,10 @@ export async function scanSchema(options: SchemaScanOptions): Promise<SchemaScan
 
     if (ext === '.py') {
       if (/\b__tablename__\s*=/.test(content)) {
-        const parsed = parseSqlAlchemyFile(file, content);
+        const pyStripped = options.cache
+          ? (await options.cache.readPyStripped(file)) ?? stripPythonComments(content)
+          : stripPythonComments(content);
+        const parsed = parseSqlAlchemyFile(file, content, pyStripped);
         if (parsed.length > 0) {
           frameworks.add('sqlalchemy');
           models.push(...parsed);
@@ -1329,7 +1345,9 @@ export async function scanSchema(options: SchemaScanOptions): Promise<SchemaScan
     );
     if (!hasDrizzleToken && !hasMongooseToken) continue;
 
-    const stripped = stripJsComments(content);
+    const stripped = options.cache
+      ? (await options.cache.readJsStripped(file)) ?? stripJsComments(content)
+      : stripJsComments(content);
     if (hasDrizzleToken && /\b(?:pgTable|mysqlTable|sqliteTable)\s*\(/.test(stripped)) {
       const extractedDrizzle = collectDrizzleCandidates(file, stripped);
       for (const cand of extractedDrizzle) {
@@ -1341,7 +1359,7 @@ export async function scanSchema(options: SchemaScanOptions): Promise<SchemaScan
     }
 
     if (hasMongooseToken) {
-      const mongooseModels = parseMongooseFile(file, content);
+      const mongooseModels = parseMongooseFile(file, content, stripped);
       if (mongooseModels.length > 0) {
         frameworks.add('mongoose');
         models.push(...mongooseModels);

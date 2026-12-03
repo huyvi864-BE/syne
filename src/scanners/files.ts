@@ -22,7 +22,6 @@ export const DEFAULT_IGNORE_GLOBS: readonly string[] = [
   '**/__pycache__/**',
   '**/*.min.js',
   '**/*.map',
-  'examples/**',
   'tests/**',
   '__tests__/**',
   '**/*.test.{ts,tsx,js,jsx}',
@@ -57,17 +56,74 @@ async function readSyneIgnore(rootDir: string): Promise<string[]> {
   }
 }
 
+function parseGitIgnoreLine(rawLine: string): string[] {
+  const trimmed = rawLine.trim();
+  if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('!')) {
+    return [];
+  }
+
+  const normalized = trimmed.replace(/\\/g, '/');
+  // Never let .gitignore suppress .env* discovery; isForbiddenSecretFile enforces secret safety
+  // while keeping .env.example / .env.template / .env.sample visible for infra analysis.
+  if (normalized.toLowerCase().includes('.env')) {
+    return [];
+  }
+
+  const anchored = normalized.startsWith('/');
+  const withoutLeading = normalized.replace(/^\/+/, '').replace(/^\.\//, '');
+  const dirOnly = withoutLeading.endsWith('/');
+  const clean = withoutLeading.replace(/\/+$/, '');
+  if (!clean || clean === '.' || clean === '..' || clean === '*' || clean === '**') {
+    return [];
+  }
+
+  if (anchored || clean.includes('/')) {
+    return dirOnly ? [`${clean}/**`] : [clean, `${clean}/**`];
+  }
+
+  if (dirOnly) {
+    return [`**/${clean}/**`];
+  }
+
+  if (/[*?[\]{}]/.test(clean)) {
+    return [clean, `**/${clean}`];
+  }
+
+  return [clean, `**/${clean}`, `**/${clean}/**`];
+}
+
+async function readGitIgnore(rootDir: string): Promise<string[]> {
+  try {
+    const raw = await readFile(path.join(rootDir, '.gitignore'), 'utf8');
+    const patterns = new Set<string>();
+    for (const line of raw.split(/\r?\n/)) {
+      for (const pattern of parseGitIgnoreLine(line)) {
+        patterns.add(pattern);
+      }
+    }
+    return [...patterns];
+  } catch {
+    return [];
+  }
+}
+
 /** Discovers repository files deterministically while strictly excluding secret .env files. */
 export async function discoverRepoFiles(
   rootDir: string,
   extraIgnore: readonly string[] = [],
 ): Promise<string[]> {
-  const syneIgnore = await readSyneIgnore(rootDir);
+  const [gitIgnore, syneIgnore] = await Promise.all([
+    readGitIgnore(rootDir),
+    readSyneIgnore(rootDir),
+  ]);
+  const ignorePatterns = [
+    ...new Set([...DEFAULT_IGNORE_GLOBS, ...gitIgnore, ...syneIgnore, ...extraIgnore]),
+  ];
   const entries = await fg(['**/*'], {
     cwd: rootDir,
     onlyFiles: true,
     dot: true,
-    ignore: [...DEFAULT_IGNORE_GLOBS, ...syneIgnore, ...extraIgnore],
+    ignore: ignorePatterns,
   });
 
   return entries
@@ -102,6 +158,83 @@ export async function readTextFileSafe(
   } catch {
     return null;
   }
+}
+
+/** Per-scan memoized file content & comment-stripped text cache to avoid duplicate disk I/O. */
+export interface ScanFileCache {
+  readonly rootDir: string;
+  readonly diskReads: number;
+  readText(relPath: string): Promise<string | null>;
+  readJsStripped(relPath: string): Promise<string | null>;
+  readPyStripped(relPath: string): Promise<string | null>;
+}
+
+/** Creates an isolated per-scan file cache that reads each file from disk at most once. */
+export function createScanFileCache(rootDir: string): ScanFileCache {
+  const resolvedRoot = path.resolve(rootDir);
+  const textPromises = new Map<string, Promise<string | null>>();
+  const jsStrippedPromises = new Map<string, Promise<string | null>>();
+  const pyStrippedPromises = new Map<string, Promise<string | null>>();
+  let diskReads = 0;
+
+  const readText = (relPath: string): Promise<string | null> => {
+    const normalized = normalizePosixPath(relPath);
+    const existing = textPromises.get(normalized);
+    if (existing) return existing;
+
+    if (isForbiddenSecretFile(normalized)) {
+      const blocked = Promise.resolve(null);
+      textPromises.set(normalized, blocked);
+      return blocked;
+    }
+
+    const absPath = path.resolve(resolvedRoot, normalized);
+    const relativeCheck = path.relative(resolvedRoot, absPath);
+    if (relativeCheck.startsWith('..') || path.isAbsolute(relativeCheck)) {
+      const blocked = Promise.resolve(null);
+      textPromises.set(normalized, blocked);
+      return blocked;
+    }
+
+    diskReads++;
+    const promise = readTextFileSafe(resolvedRoot, normalized);
+    textPromises.set(normalized, promise);
+    return promise;
+  };
+
+  const readJsStripped = (relPath: string): Promise<string | null> => {
+    const normalized = normalizePosixPath(relPath);
+    const existing = jsStrippedPromises.get(normalized);
+    if (existing) return existing;
+
+    const promise = readText(normalized).then((raw) =>
+      raw === null ? null : stripJsComments(raw),
+    );
+    jsStrippedPromises.set(normalized, promise);
+    return promise;
+  };
+
+  const readPyStripped = (relPath: string): Promise<string | null> => {
+    const normalized = normalizePosixPath(relPath);
+    const existing = pyStrippedPromises.get(normalized);
+    if (existing) return existing;
+
+    const promise = readText(normalized).then((raw) =>
+      raw === null ? null : stripPythonComments(raw),
+    );
+    pyStrippedPromises.set(normalized, promise);
+    return promise;
+  };
+
+  return {
+    rootDir: resolvedRoot,
+    get diskReads(): number {
+      return diskReads;
+    },
+    readText,
+    readJsStripped,
+    readPyStripped,
+  };
 }
 
 /** Runs async work across items with bounded concurrency while preserving input order. */
@@ -142,8 +275,13 @@ export function deriveModuleInfo(
 
   const segments = dir.split('/').filter(Boolean);
   const boundedDepth = Math.max(1, maxDepth);
-  const effectiveDepth =
-    segments[0] === 'src' && segments.length > 1 ? boundedDepth + 1 : boundedDepth;
+  const isTopSrc = segments[0] === 'src' && segments.length > 1;
+  const isMonorepoSrc =
+    boundedDepth >= 3 &&
+    segments.length > 3 &&
+    /^(?:apps|packages|services)$/.test(segments[0] ?? '') &&
+    segments[2] === 'src';
+  const effectiveDepth = isTopSrc || isMonorepoSrc ? boundedDepth + 1 : boundedDepth;
   const collapsed = segments.slice(0, effectiveDepth).join('/');
   return { id: collapsed, path: collapsed };
 }

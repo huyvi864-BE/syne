@@ -15,6 +15,7 @@ import {
   isSafeEnvTemplate,
   mapBounded,
   readTextFileSafe,
+  type ScanFileCache,
 } from './files.js';
 
 export interface InfraScanOptions {
@@ -22,6 +23,8 @@ export interface InfraScanOptions {
   rootDir: string;
   /** Optional relative paths already discovered to avoid redundant globbing. */
   files?: readonly string[];
+  /** Optional shared per-scan file cache. */
+  cache?: ScanFileCache;
 }
 
 export interface InfraScanResult {
@@ -450,6 +453,7 @@ function parsePackageJson(
   isRoot: boolean,
   depMap: Map<string, ExternalDep>,
   frameworks: Set<string>,
+  relPath = 'package.json',
 ): { name?: string; packageManager?: string; entryPoints?: string[] } {
   let parsed: unknown;
   try {
@@ -472,13 +476,22 @@ function parsePackageJson(
     }
   }
 
-  if (!isRoot) return {};
+  const pkgDir = path.posix.dirname(normalizePosixPath(relPath));
+  const rawEntryPoints = extractPackageJsonEntryFiles(pkg);
+  const entryPoints =
+    pkgDir === '.' || pkgDir === ''
+      ? rawEntryPoints
+      : rawEntryPoints.map((ep) => normalizePosixPath(path.posix.join(pkgDir, ep)));
+
+  if (!isRoot) {
+    return entryPoints.length > 0 ? { entryPoints } : {};
+  }
+
   const name = typeof pkg.name === 'string' && pkg.name.trim().length > 0 ? pkg.name.trim() : undefined;
   let packageManager: string | undefined;
   if (typeof pkg.packageManager === 'string' && pkg.packageManager.trim().length > 0) {
     packageManager = pkg.packageManager.split('@')[0]?.trim();
   }
-  const entryPoints = extractPackageJsonEntryFiles(pkg);
   return {
     name,
     packageManager,
@@ -596,7 +609,9 @@ export async function scanInfra(options: InfraScanOptions): Promise<InfraScanRes
 
   const contents = await mapBounded(targetFiles, 24, async (relPath) => ({
     relPath,
-    content: await readTextFileSafe(options.rootDir, relPath),
+    content: options.cache
+      ? await options.cache.readText(relPath)
+      : await readTextFileSafe(options.rootDir, relPath),
   }));
 
   const envKeys = new Set<string>();
@@ -607,7 +622,7 @@ export async function scanInfra(options: InfraScanOptions): Promise<InfraScanRes
 
   let projectName: string | undefined;
   let packageManager: string | undefined;
-  let entryPoints: string[] | undefined;
+  const entryPointSet = new Set<string>();
 
   for (const { relPath, content } of contents) {
     if (content === null) continue;
@@ -621,12 +636,14 @@ export async function scanInfra(options: InfraScanOptions): Promise<InfraScanRes
       }
     } else if (base === 'package.json') {
       const isRoot = relPath === 'package.json';
-      const info = parsePackageJson(content, isRoot, depMap, frameworks);
+      const info = parsePackageJson(content, isRoot, depMap, frameworks, relPath);
       if (isRoot) {
         if (info.name) projectName = info.name;
         if (info.packageManager) packageManager = info.packageManager;
-        if (info.entryPoints && info.entryPoints.length > 0) {
-          entryPoints = info.entryPoints;
+      }
+      if (info.entryPoints) {
+        for (const ep of info.entryPoints) {
+          entryPointSet.add(ep);
         }
       }
     } else if (base === 'requirements.txt') {
@@ -688,6 +705,9 @@ export async function scanInfra(options: InfraScanOptions): Promise<InfraScanRes
     envKeys: [...envKeys].sort(compareAscii),
     externalDeps: sortedExternalDeps,
   };
+
+  const entryPoints =
+    entryPointSet.size > 0 ? [...entryPointSet].sort(compareAscii) : undefined;
 
   return {
     meta,

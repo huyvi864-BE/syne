@@ -94,6 +94,12 @@ function renderRuleIssuesTable(
         : c.yellow(c.bold('WARN '));
     const ruleText = issue.ruleId.padEnd(ruleWidth);
     lines.push(`  ${sevBadge}  ${c.cyan(ruleText)}  ${issue.message}`);
+    if (issue.locations && issue.locations.length > 0) {
+      const indent = ' '.repeat(2 + 5 + 2 + ruleWidth + 2);
+      for (const loc of issue.locations) {
+        lines.push(`${indent}${c.dim('↳')} ${c.dim(loc)}`);
+      }
+    }
   }
   return lines;
 }
@@ -295,13 +301,15 @@ export function formatContextBundle(
   }
 
   const matchedSet = new Set(
-    slice.resolvedKind === 'route'
-      ? slice.routes.map((r) => r.module)
-      : slice.resolvedKind === 'model'
-        ? slice.nodes.filter((n) => n.layer === 'data').map((n) => n.id)
-        : slice.resolvedKind === 'service'
-          ? slice.nodes.filter((n) => n.layer === 'infra' || n.layer === 'data').map((n) => n.id)
-          : slice.matchedIds,
+    slice.seedModules && slice.seedModules.length > 0
+      ? slice.seedModules
+      : slice.resolvedKind === 'route'
+        ? slice.routes.map((r) => r.module)
+        : slice.resolvedKind === 'model'
+          ? slice.nodes.filter((n) => n.layer === 'data').map((n) => n.id)
+          : slice.resolvedKind === 'service'
+            ? slice.nodes.filter((n) => n.layer === 'infra' || n.layer === 'data').map((n) => n.id)
+            : slice.matchedIds,
   );
   const upstream = slice.edges
     .filter((e) => matchedSet.has(e.to) && !matchedSet.has(e.from))
@@ -570,13 +578,34 @@ export function formatImpactReport(
   return lines.join('\n');
 }
 
+export interface InitBaselineSummary {
+  modules: number;
+  edges: number;
+  routes: number;
+  models: number;
+  errors: number;
+  warnings: number;
+  healthScore: number;
+  healthGrade: HealthScore['grade'];
+  snapshotPath: string;
+  docPath?: string;
+}
+
 /** Formats 1-touch onboarding output (`syne init`) including installed files and MCP config snippet. */
 export function formatInitResult(
   result: InitResult,
   options?: TerminalRenderOptions,
+  initialScan?: InitBaselineSummary,
 ): string {
   if (options?.json) {
-    return `${JSON.stringify(result, null, 2)}\n`;
+    return `${JSON.stringify(
+      {
+        ...result,
+        ...(initialScan ? { initialScan } : {}),
+      },
+      null,
+      2,
+    )}\n`;
   }
 
   const c = getColors(options);
@@ -597,6 +626,22 @@ export function formatInitResult(
     }
   }
 
+  if (initialScan) {
+    const healthColor =
+      initialScan.healthScore >= 90
+        ? c.green
+        : initialScan.healthScore >= 70
+          ? c.yellow
+          : c.red;
+    lines.push(
+      '',
+      `  ${c.bold('Baseline Scan')}`,
+      `    Modules : ${initialScan.modules}   Edges : ${initialScan.edges}   Routes : ${initialScan.routes}   Models : ${initialScan.models}`,
+      `    Health  : ${healthColor(c.bold(`${initialScan.healthScore}/100 (Grade ${initialScan.healthGrade})`))}   (${initialScan.errors} error(s), ${initialScan.warnings} warning(s))`,
+      `    Outputs : ${initialScan.snapshotPath}${initialScan.docPath ? `, ${initialScan.docPath}` : ''}`,
+    );
+  }
+
   lines.push(
     '',
     `  ${c.bold('MCP Server Configuration')} ${c.dim('(copy into your agent MCP settings)')}`,
@@ -606,7 +651,9 @@ export function formatInitResult(
       .map((line) => `    ${c.cyan(line)}`),
     '',
     `  ${c.bold('Next Step')}`,
-    `    Run ${c.white('npx syne-cli scan && npx syne-cli check')} to generate your architecture baseline.`,
+    initialScan
+      ? `    Run ${c.white('npx syne-cli check')} or ${c.white('npx syne-cli impact <target>')} to inspect your codebase.`
+      : `    Run ${c.white('npx syne-cli scan && npx syne-cli check')} to generate your architecture baseline.`,
     '',
   );
 

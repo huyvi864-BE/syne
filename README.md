@@ -44,10 +44,10 @@ $ npx syne-cli scan .
 Run zero-install via `npx`:
 
 ```bash
-npx syne-cli init --yes                                # 1-touch setup: syne.config.json, agent skills, MCP snippet
-npx syne-cli scan && npx syne-cli check                # Generate .syne/snapshot.json + ARCHITECTURE.md & check rules
+npx syne-cli init --yes                                # 1-touch setup + baseline .syne/snapshot.json & ARCHITECTURE.md
+npx syne-cli check                                     # Verify layer boundaries & rules (with exact file:line locations)
 npx syne-cli impact src/schema --markdown              # Compute <800-token multi-hop Blast Radius before refactoring
-npx syne-cli diff && npx syne-cli context src/core     # Gate breaking drift in CI or extract targeted AI context
+npx syne-cli diff --base main && npx syne-cli context src/core --live  # Compare vs git ref or extract fresh AI context
 ```
 
 Or install globally to invoke `syne` directly:
@@ -67,10 +67,11 @@ Run `syne init` once in any repository:
 npx syne-cli init --agent all --yes
 ```
 
-`syne init` safely initializes three things (never overwriting existing files unless `--force` is passed):
+`syne init` safely initializes onboarding and immediately prepares your repo (never overwriting existing files unless `--force` is passed):
 1. Generates a tailored **`syne.config.json`** detecting your repository folders or monorepo workspaces.
 2. Installs Syne's AI workflow skill/rule into standard agent locations (`.agents/skills/syne/`, `.claude/skills/syne/`, `.codex/skills/syne/`, `.cursor/rules/syne.mdc`).
-3. Prints the ready-to-paste **`mcpServers`** JSON config:
+3. Automatically runs an initial **`syne scan`** to generate `.syne/snapshot.json` and `ARCHITECTURE.md` (pass `--no-scan` to skip).
+4. Prints the ready-to-paste **`mcpServers`** JSON config:
 
 ```json
 {
@@ -85,15 +86,17 @@ npx syne-cli init --agent all --yes
 
 > Or run `syne mcp --root /path/to/repo` over stdio directly. All protocol frames stay strictly on `stdout` (`stderr` for diagnostics only).
 
-### Built-in MCP Tools (5 Tools)
+### Built-in MCP Tools & Resources
 
-| MCP Tool | Purpose | Token-Optimized Output |
+| MCP Tool / Resource | Purpose | Token-Optimized Output |
 | :--- | :--- | :--- |
-| **`syne_scan`** | Scans codebase and updates `.syne/snapshot.json` + `ARCHITECTURE.md` | Compact metrics, health score, top hubs & rule issues |
-| **`syne_check`** | Evaluates built-in + `syne.config.json` custom layer rules | Health score + violation list (`error` / `warn`) |
-| **`syne_diff`** | Detects `breaking`, `structural`, and `minor` drift vs snapshot | Concise drift items + metric deltas |
-| **`syne_context`** | Extracts N-hop neighborhood around a module, route, model, or service | `<800`-token Markdown or JSON slice |
+| **`syne_scan`** | Scans codebase and updates `.syne/snapshot.json` + `ARCHITECTURE.md` | Compact metrics, health score, top hubs & rule issues (`locations`) |
+| **`syne_check`** | Evaluates built-in + `syne.config.json` custom layer rules | Health score + violations with exact `file:line -> specifier` clues |
+| **`syne_diff`** | Detects `breaking`, `structural`, and `minor` drift vs snapshot or `baseRef` git ref | Concise drift items + workspace/metric deltas |
+| **`syne_context`** | Extracts N-hop neighborhood around a workspace, module, route, model, or service | `<800`-token Markdown or JSON slice |
 | **`syne_impact`** | Computes reverse-BFS Blast Radius before editing code | `<800`-token risk level, dependents, affected routes & entry points |
+| **`syne://snapshot`** *(resource)* | Read-only `.syne/snapshot.json` architectural snapshot | Canonical JSON (`application/json`) |
+| **`syne://architecture`** *(resource)* | Read-only `ARCHITECTURE.md` diagrams document | Mermaid Container & Module graphs (`text/markdown`) |
 
 ---
 
@@ -180,7 +183,7 @@ npx syne-cli check examples/monorepo-turbo
 
 ---
 
-## Supported Stacks (v0.2)
+## Supported Stacks (v0.3)
 
 - **Monorepos & Workspaces:** `pnpm-workspace.yaml`, npm/Yarn `package.json` `workspaces`, cross-package edge resolution, per-workspace `tsconfig.json` / `jsconfig.json` (`extends`, `baseUrl`, `paths`)
 - **Code & Imports:** TypeScript / JavaScript (ESM, CJS, aliases, barrels), Python (`import`, `from ... import`)

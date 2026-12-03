@@ -145,7 +145,13 @@
         "from": "src/core",
         "to": "src/config",
         "kind": "import",
-        "weight": 3
+        "weight": 2
+      },
+      {
+        "from": "src/core",
+        "to": "src/config",
+        "kind": "type",
+        "weight": 1
       },
       {
         "from": "src/core",
@@ -187,7 +193,13 @@
         "from": "src/renderers",
         "to": "src/core",
         "kind": "import",
-        "weight": 6
+        "weight": 2
+      },
+      {
+        "from": "src/renderers",
+        "to": "src/core",
+        "kind": "type",
+        "weight": 4
       },
       {
         "from": "src/renderers",
@@ -204,12 +216,12 @@
     ]
   },
   "metrics": {
-    "filesScanned": 27,
+    "filesScanned": 29,
     "modules": 8,
     "routes": 0,
     "models": 0,
     "services": 0,
-    "edges": 18,
+    "edges": 20,
     "circularDeps": 0,
     "orphanModules": 0,
     "maxFanIn": 6,

@@ -424,3 +424,21 @@ Starting in **v0.2**, `syne` extends its deterministic single-repo architecture 
 - **Stdio Transport (`src/mcp/server.ts`):**
   - Uses `@modelcontextprotocol/sdk` (`McpServer` + `StdioServerTransport`) with `console.*` redirected strictly to `stderr` so `stdout` carries pure JSON-RPC frames only.
   - Exposes 5 token-optimized tools: `syne_scan`, `syne_check`, `syne_diff`, `syne_context`, and `syne_impact`.
+
+---
+
+## 8. v0.3 Additions: Diagnostic Precision, Git Drift & MCP Resources
+
+Starting in **v0.3.0**, `syne` preserves full `schemaVersion: "0.1"` snapshot schema compatibility while sharpening accuracy, I/O performance, and developer diagnostics:
+
+1. **Single-Pass `ScanFileCache` & Safe `.gitignore` Support (`src/scanners/files.ts`):**
+   - Each scan shares a per-run `ScanFileCache` memoizing UTF-8 file reads and JS/Python comment-stripped views across `infra`, `routes`, `schema`, and `imports`.
+   - File discovery honors `.gitignore` alongside `.syneignore` while strictly ignoring `.env*` entries in `.gitignore` so `.env.example` / `.env.template` / `.env.sample` stay inspectable and real `.env*` secret files remain blocked.
+   - `SYNE_VERSION` (`src/schema/snapshot.ts`) serves as the single version source for CLI, `ARCHITECTURE.md`, and MCP server metadata.
+2. **Type-Only Import Accuracy & Line-Level Violation Clues (`src/scanners/imports.ts`, `src/core/graph.ts`, `src/core/rules.ts`):**
+   - Inline type-only specifiers (`import { type Foo } from ...`, `export { type Foo } from ...` without value bindings) classify as `kind: "type"`, and `detectCycles` ignores `type` edges to eliminate false-positive cycle errors.
+   - `RawImportEdge` captures 1-based `line` numbers; in-memory `edgeSamples` enrich `forbidden-imports`, `layer-boundaries`, and `no-circular-deps` issues with `locations` (`file:line -> specifier (targetFile)`) rendered as `↳ ...` clues without adding bloat to `.syne/snapshot.json`.
+3. **Git-Ref Drift, Workspace Subgraphs & Context Fidelity (`src/core/drift.ts`, `src/renderers/mermaid.ts`, `src/cli.ts`, `src/mcp/server.ts`):**
+   - `diffSnapshots` compares monorepo `workspaces` (`category: "workspace"`), and `syne diff --base <gitRef>` (MCP `syne_diff` `baseRef`) loads historical `.syne/snapshot.json` directly via `git show`.
+   - `extractContext` resolves targets exact-first (workspace -> module/file -> route -> model -> service -> partial fallbacks); `syne context --live` rescans on demand; `syne scan --group-by workspace` groups Mermaid subgraphs by monorepo package; `syne init` runs an initial baseline scan by default (`--no-scan` to skip).
+   - `syne mcp` caches recent live scans (`2500ms` TTL, invalidated by `syne_scan`) and exposes read-only resources `syne://snapshot` and `syne://architecture`.

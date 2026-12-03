@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   SNAPSHOT_SCHEMA_VERSION,
+  SYNE_VERSION,
   extractContext,
   type DriftReport,
   type Snapshot,
@@ -233,5 +234,37 @@ describe('terminal & context renderers', () => {
     expect(md).toContain('**Downstream (imports):** `src/db` (import x1), `src/domain/users` (import x1)');
     expect(md).toContain('GET /api/orders');
     expect(md.length).toBeLessThanOrEqual(800 * 4);
+  });
+
+  it('renders workspace subgraphs, uses SYNE_VERSION in ARCHITECTURE.md, and displays indented violation locations', () => {
+    const snap = makeRenderSnapshot(false);
+    snap.workspaces = [
+      { name: '@demo/api', path: 'app/api' },
+      { name: '@demo/db', path: 'src/db' },
+    ];
+
+    const doc = renderArchitectureDoc(snap, { groupBy: 'workspace' });
+    expect(doc).toContain(`**syne** v${SYNE_VERSION}`);
+    expect(doc).toContain('@demo/api (app/api)');
+    expect(doc).toContain('@demo/db (src/db)');
+
+    const checkText = formatCheckResult(
+      {
+        passed: false,
+        issues: [
+          {
+            ruleId: 'forbidden-imports',
+            severity: 'error',
+            message: 'Forbidden import',
+            targets: ['src/ui', 'src/db'],
+            locations: ['src/ui/card.ts:1 -> ../db/client (src/db/client.ts)'],
+          },
+        ],
+        counts: { errors: 1, warnings: 0 },
+      },
+      { color: false },
+      { snapshot: snap, durationMs: 8 },
+    );
+    expect(checkText).toContain('↳ src/ui/card.ts:1 -> ../db/client (src/db/client.ts)');
   });
 });

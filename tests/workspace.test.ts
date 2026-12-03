@@ -3,8 +3,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  deriveModuleInfo,
   discoverWorkspaces,
   scanImports,
+  scanInfra,
   scanRepository,
   serializeSnapshot,
 } from '../src/index.js';
@@ -193,30 +195,35 @@ describe('monorepo workspace discovery & cross-package imports', () => {
         specifier: '@/lib/date',
         resolvedFile: 'apps/web/src/lib/date.ts',
         kind: 'import',
+        line: 2,
       },
       {
         fromFile: 'apps/web/src/index.ts',
         specifier: '@acme/shared',
         resolvedFile: 'packages/shared/src/index.ts',
         kind: 'import',
+        line: 5,
       },
       {
         fromFile: 'apps/web/src/index.ts',
         specifier: '@acme/ui',
         resolvedFile: 'packages/ui/src/index.ts',
         kind: 'import',
+        line: 3,
       },
       {
         fromFile: 'apps/web/src/index.ts',
         specifier: '@acme/ui/button',
         resolvedFile: 'packages/ui/src/components/button.tsx',
         kind: 'import',
+        line: 4,
       },
       {
         fromFile: 'apps/web/src/index.ts',
         specifier: 'react',
         resolvedFile: null,
         kind: 'import',
+        line: 1,
       },
     ]);
 
@@ -251,5 +258,38 @@ describe('monorepo workspace discovery & cross-package imports', () => {
     const snapshot = await scanRepository(root);
     expect(snapshot.workspaces).toBeUndefined();
     expect(JSON.parse(serializeSnapshot(snapshot)).workspaces).toBeUndefined();
+  });
+
+  it('preserves monorepo submodule granularity at maxDepth >= 3 and collects sub-package entryPoints', async () => {
+    expect(deriveModuleInfo('apps/web/src/app/orders/page.tsx', 2)).toEqual({
+      id: 'apps/web',
+      path: 'apps/web',
+    });
+    expect(deriveModuleInfo('apps/web/src/app/orders/page.tsx', 3)).toEqual({
+      id: 'apps/web/src/app',
+      path: 'apps/web/src/app',
+    });
+    expect(deriveModuleInfo('packages/ui/src/components/button.tsx', 3)).toEqual({
+      id: 'packages/ui/src/components',
+      path: 'packages/ui/src/components',
+    });
+
+    const root = await makeTempRepo();
+    await mkdir(path.join(root, 'packages/db/src'), { recursive: true });
+    await writeFile(
+      path.join(root, 'package.json'),
+      JSON.stringify({ name: 'root-mono', private: true, workspaces: ['packages/*'] }),
+    );
+    await writeFile(
+      path.join(root, 'packages/db/package.json'),
+      JSON.stringify({ name: '@mono/db', main: './src/index.ts' }),
+    );
+    await writeFile(path.join(root, 'packages/db/src/index.ts'), 'export const db = 1;\n');
+
+    const infra = await scanInfra({
+      rootDir: root,
+      files: ['package.json', 'packages/db/package.json', 'packages/db/src/index.ts'],
+    });
+    expect(infra.entryPoints).toEqual(['packages/db/src/index.ts']);
   });
 });

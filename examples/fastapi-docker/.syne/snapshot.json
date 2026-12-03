@@ -187,7 +187,8 @@
         "layer": "api",
         "files": 1,
         "fanIn": 0,
-        "fanOut": 1
+        "fanOut": 1,
+        "entryPoint": true
       },
       {
         "id": "app/db",

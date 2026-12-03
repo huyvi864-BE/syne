@@ -11,6 +11,7 @@ import {
   readTextFileSafe,
   stripJsComments,
   stripPythonComments,
+  type ScanFileCache,
 } from './files.js';
 import { tryResolveJsCandidate } from './tsconfig.js';
 
@@ -19,6 +20,8 @@ export interface RouteScanOptions {
   rootDir: string;
   /** Candidate source file paths (POSIX relative to rootDir). */
   files: readonly string[];
+  /** Optional shared per-scan file cache. */
+  cache?: ScanFileCache;
 }
 
 export interface RouteScanResult {
@@ -75,9 +78,13 @@ function extractHandlerName(argsSlice: string): string | undefined {
   return undefined;
 }
 
-function extractNextAppRouterRoutes(file: string, content: string): RouteEntry[] {
+function extractNextAppRouterRoutes(
+  file: string,
+  content: string,
+  strippedOverride?: string,
+): RouteEntry[] {
   if (!NEXT_ROUTE_FILE_RE.test(file)) return [];
-  const stripped = stripJsComments(content);
+  const stripped = strippedOverride ?? stripJsComments(content);
 
   const markerIdx = file.startsWith('app/') ? 0 : file.indexOf('/app/') + 1;
   const afterApp = file.slice(markerIdx + 'app/'.length);
@@ -426,8 +433,12 @@ function collectRelativeJsImports(stripped: string): Map<string, HonoImportRef> 
   return imports;
 }
 
-function parseHonoFile(file: string, content: string): HonoParsedFile {
-  const stripped = stripJsComments(content);
+function parseHonoFile(
+  file: string,
+  content: string,
+  strippedOverride?: string,
+): HonoParsedFile {
+  const stripped = strippedOverride ?? stripJsComments(content);
   const moduleId = deriveModuleId(file);
   const imports = collectRelativeJsImports(stripped);
   const instanceRoutes = new Map<string, RouteEntry[]>();
@@ -837,8 +848,12 @@ function findClassBodyStart(stripped: string, fromIndex: number): number {
   return cursor + classMatch.index + classMatch[0].length - 1;
 }
 
-function extractNestJsRoutes(file: string, content: string): RouteEntry[] {
-  const stripped = stripJsComments(content);
+function extractNestJsRoutes(
+  file: string,
+  content: string,
+  strippedOverride?: string,
+): RouteEntry[] {
+  const stripped = strippedOverride ?? stripJsComments(content);
   const moduleId = deriveModuleId(file);
   const routes: RouteEntry[] = [];
 
@@ -893,8 +908,12 @@ function extractNestJsRoutes(file: string, content: string): RouteEntry[] {
   return routes;
 }
 
-function extractExpressRoutes(file: string, content: string): RouteEntry[] {
-  const stripped = stripJsComments(content);
+function extractExpressRoutes(
+  file: string,
+  content: string,
+  strippedOverride?: string,
+): RouteEntry[] {
+  const stripped = strippedOverride ?? stripJsComments(content);
   const framework = detectJsRouteFramework(stripped);
   const moduleId = deriveModuleId(file);
   const routes: RouteEntry[] = [];
@@ -951,8 +970,12 @@ function extractExpressRoutes(file: string, content: string): RouteEntry[] {
   return routes;
 }
 
-function extractFastApiRoutes(file: string, content: string): RouteEntry[] {
-  const stripped = stripPythonComments(content);
+function extractFastApiRoutes(
+  file: string,
+  content: string,
+  strippedOverride?: string,
+): RouteEntry[] {
+  const stripped = strippedOverride ?? stripPythonComments(content);
   const moduleId = deriveModuleId(file);
   const routerPrefixes = new Map<string, string>();
 
@@ -1024,10 +1047,21 @@ export async function scanRoutes(options: RouteScanOptions): Promise<RouteScanRe
     .sort(compareAscii);
 
   const fileSet = new Set(candidates);
-  const fileContents = await mapBounded(candidates, 24, async (file) => ({
-    file,
-    content: await readTextFileSafe(options.rootDir, file),
-  }));
+  const fileContents = await mapBounded(candidates, 24, async (file) => {
+    const ext = path.posix.extname(file).toLowerCase();
+    if (options.cache) {
+      const stripped =
+        ext === '.py'
+          ? await options.cache.readPyStripped(file)
+          : await options.cache.readJsStripped(file);
+      return { file, content: stripped, isStripped: true };
+    }
+    return {
+      file,
+      content: await readTextFileSafe(options.rootDir, file),
+      isStripped: false,
+    };
+  });
 
   const routeMap = new Map<string, RouteEntry>();
   const frameworks = new Set<string>();
@@ -1042,27 +1076,29 @@ export async function scanRoutes(options: RouteScanOptions): Promise<RouteScanRe
     }
   };
 
-  for (const { file, content } of fileContents) {
+  for (const { file, content, isStripped } of fileContents) {
     if (content === null) continue;
     const ext = path.posix.extname(file).toLowerCase();
 
     if (ext === '.py') {
-      for (const route of extractFastApiRoutes(file, content)) {
+      const strippedPy = isStripped ? content : stripPythonComments(content);
+      for (const route of extractFastApiRoutes(file, content, strippedPy)) {
         recordRoute(route);
       }
       continue;
     }
+
+    const stripped = isStripped ? content : stripJsComments(content);
 
     if (NEXT_ROUTE_FILE_RE.test(file)) {
-      for (const route of extractNextAppRouterRoutes(file, content)) {
+      for (const route of extractNextAppRouterRoutes(file, content, stripped)) {
         recordRoute(route);
       }
       continue;
     }
 
-    const stripped = stripJsComments(content);
     if (isHonoFile(stripped)) {
-      const parsedHono = parseHonoFile(file, content);
+      const parsedHono = parseHonoFile(file, content, stripped);
       if (parsedHono.instanceOrder.length > 0 || parsedHono.mounts.length > 0) {
         honoParsedFiles.set(file, parsedHono);
         continue;
@@ -1070,8 +1106,8 @@ export async function scanRoutes(options: RouteScanOptions): Promise<RouteScanRe
     }
 
     const extracted = isNestJsFile(stripped)
-      ? extractNestJsRoutes(file, content)
-      : extractExpressRoutes(file, content);
+      ? extractNestJsRoutes(file, content, stripped)
+      : extractExpressRoutes(file, content, stripped);
 
     for (const route of extracted) {
       recordRoute(route);

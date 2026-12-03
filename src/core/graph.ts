@@ -18,15 +18,17 @@ import {
   type WorkspaceEntry,
 } from '../schema/snapshot.js';
 import {
+  createScanFileCache,
   deriveModuleId,
   deriveModuleInfo,
   discoverRepoFiles,
+  type ScanFileCache,
 } from '../scanners/files.js';
 import { scanImports, type FileImportInfo } from '../scanners/imports.js';
 import { scanInfra, type InfraScanResult } from '../scanners/infra.js';
 import { scanRoutes, type RouteScanResult } from '../scanners/routes.js';
 import { scanSchema, type SchemaScanResult } from '../scanners/schema.js';
-import { discoverWorkspaces } from '../scanners/workspace.js';
+import { discoverWorkspaces, type WorkspaceMap } from '../scanners/workspace.js';
 import { isOrphanExemptModule, resolvePackageEntryModules } from './rules.js';
 
 export interface GraphBuildOptions {
@@ -43,15 +45,28 @@ export interface CycleInfo {
   nodes: string[];
 }
 
+export interface EdgeSample {
+  fromFile: string;
+  toFile: string;
+  specifier: string;
+  kind: EdgeKind;
+  line?: number;
+}
+
+export function edgeSampleKey(fromModule: string, toModule: string): string {
+  return `${normalizePosixPath(fromModule)}\0${normalizePosixPath(toModule)}`;
+}
+
 export interface GraphAnalysis {
   graph: ModuleGraph;
   cycles: CycleInfo[];
   orphanModules: string[];
   maxFanIn: number;
   maxFanOut: number;
+  edgeSamples?: Record<string, EdgeSample[]>;
 }
 
-export type ContextTargetKind = 'module' | 'route' | 'model' | 'service';
+export type ContextTargetKind = 'workspace' | 'module' | 'route' | 'model' | 'service';
 
 export interface ContextQuery {
   target: string;
@@ -63,12 +78,20 @@ export interface ContextSlice {
   target: string;
   resolvedKind: ContextTargetKind;
   matchedIds: string[];
+  seedModules?: string[];
   nodes: ModuleNode[];
   edges: ModuleEdge[];
   routes: RouteEntry[];
   models: DataModel[];
   services: InfraService[];
   truncated: boolean;
+}
+
+export interface ScanRepositoryResult {
+  snapshot: Snapshot;
+  edgeSamples: Record<string, EdgeSample[]>;
+  diskReads: number;
+  workspaceMap: WorkspaceMap;
 }
 
 export interface AssembleSnapshotInput {
@@ -220,6 +243,7 @@ export function detectCycles(graph: ModuleGraph): CycleInfo[] {
   const selfLoops = new Set<string>();
 
   for (const edge of graph.edges) {
+    if (edge.kind === 'type') continue;
     const from = normalizePosixPath(edge.from);
     const to = normalizePosixPath(edge.to);
     nodeIds.add(from);
@@ -327,6 +351,7 @@ export function buildModuleGraph(
     string,
     { from: string; to: string; kind: EdgeKind; weight: number }
   >();
+  const rawSamplesByEdge = new Map<string, Map<string, EdgeSample>>();
 
   for (const info of fileImports) {
     const normFile = normalizePosixPath(info.file);
@@ -350,6 +375,23 @@ export function buildModuleGraph(
           to: toMod.id,
           kind: imp.kind,
           weight: 1,
+        });
+      }
+
+      const sampleBucketKey = edgeSampleKey(fromMod.id, toMod.id);
+      let sampleMap = rawSamplesByEdge.get(sampleBucketKey);
+      if (!sampleMap) {
+        sampleMap = new Map<string, EdgeSample>();
+        rawSamplesByEdge.set(sampleBucketKey, sampleMap);
+      }
+      const dedupeKey = `${normFile}\0${imp.line ?? 0}\0${imp.specifier}\0${normTarget}\0${imp.kind}`;
+      if (!sampleMap.has(dedupeKey)) {
+        sampleMap.set(dedupeKey, {
+          fromFile: normFile,
+          toFile: normTarget,
+          specifier: imp.specifier,
+          kind: imp.kind,
+          ...(imp.line !== undefined ? { line: imp.line } : {}),
         });
       }
     }
@@ -439,12 +481,29 @@ export function buildModuleGraph(
   const maxFanIn = nodes.reduce((max, n) => (n.fanIn > max ? n.fanIn : max), 0);
   const maxFanOut = nodes.reduce((max, n) => (n.fanOut > max ? n.fanOut : max), 0);
 
+  const edgeSamples: Record<string, EdgeSample[]> = {};
+  for (const key of [...rawSamplesByEdge.keys()].sort(compareAscii)) {
+    const samples = [...(rawSamplesByEdge.get(key)?.values() ?? [])].sort((a, b) => {
+      const aType = a.kind === 'type' ? 1 : 0;
+      const bType = b.kind === 'type' ? 1 : 0;
+      if (aType !== bType) return aType - bType;
+      const fileCmp = compareAscii(a.fromFile, b.fromFile);
+      if (fileCmp !== 0) return fileCmp;
+      const lineCmp = (a.line ?? 0) - (b.line ?? 0);
+      if (lineCmp !== 0) return lineCmp;
+      const specCmp = compareAscii(a.specifier, b.specifier);
+      return specCmp !== 0 ? specCmp : compareAscii(a.toFile, b.toFile);
+    });
+    edgeSamples[key] = samples.slice(0, 3);
+  }
+
   return {
     graph,
     cycles,
     orphanModules,
     maxFanIn,
     maxFanOut,
+    edgeSamples,
   };
 }
 
@@ -508,24 +567,25 @@ export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
   return canonicalizeSnapshot(validated);
 }
 
-/** Scans an entire repository and produces a validated, deterministic architecture snapshot. */
-export async function scanRepository(
+/** Scans an entire repository and returns both the snapshot and in-memory file/line edge samples. */
+export async function scanRepositoryWithDetails(
   rootDir: string,
   options: ScanRepositoryOptions = {},
-): Promise<Snapshot> {
+): Promise<ScanRepositoryResult> {
   const mergedIgnore = [
     ...(options.config?.ignore ?? []),
     ...(options.ignore ?? []),
   ];
+  const cache = createScanFileCache(rootDir);
   const [files, workspaceMap] = await Promise.all([
     discoverRepoFiles(rootDir, mergedIgnore),
     discoverWorkspaces(rootDir),
   ]);
   const [infraResult, routeResult, schemaResult, importResult] = await Promise.all([
-    scanInfra({ rootDir, files }),
-    scanRoutes({ rootDir, files }),
-    scanSchema({ rootDir, files }),
-    scanImports({ rootDir, files, workspaceMap }),
+    scanInfra({ rootDir, files, cache }),
+    scanRoutes({ rootDir, files, cache }),
+    scanSchema({ rootDir, files, cache }),
+    scanImports({ rootDir, files, workspaceMap, cache }),
   ]);
 
   const workspaces: WorkspaceEntry[] | undefined = workspaceMap.isMonorepo
@@ -533,15 +593,17 @@ export async function scanRepository(
     : undefined;
 
   const customLayers = options.graphOptions?.customLayers ?? options.config?.layers;
+  const maxDepth = options.graphOptions?.maxDepth ?? options.config?.maxDepth;
   const graphOptions: GraphBuildOptions | undefined =
-    options.graphOptions || customLayers
+    options.graphOptions || customLayers || maxDepth !== undefined
       ? {
           ...options.graphOptions,
           ...(customLayers ? { customLayers } : {}),
+          ...(maxDepth !== undefined ? { maxDepth } : {}),
         }
       : undefined;
 
-  return assembleSnapshot({
+  const snapshot = assembleSnapshot({
     infraResult,
     routeResult,
     schemaResult,
@@ -550,67 +612,333 @@ export async function scanRepository(
     workspaces,
     graphOptions,
   });
+
+  const resolvedDepth = snapshot.moduleGraph.collapsedDepth ?? 2;
+  const edgeSamples = buildModuleGraph(importResult.files, {
+    granularity: snapshot.moduleGraph.granularity,
+    maxDepth: resolvedDepth,
+    routeModules: new Set(snapshot.routes.map((r) => normalizePosixPath(r.module))),
+    packageEntryPaths: infraResult.entryPoints,
+  }).edgeSamples ?? {};
+
+  return {
+    snapshot,
+    edgeSamples,
+    diskReads: cache.diskReads,
+    workspaceMap,
+  };
 }
 
-/** Extracts an N-hop architectural context slice around a target module, route, model, or service. */
+/** Scans an entire repository and produces a validated, deterministic architecture snapshot. */
+export async function scanRepository(
+  rootDir: string,
+  options: ScanRepositoryOptions = {},
+): Promise<Snapshot> {
+  const { snapshot } = await scanRepositoryWithDetails(rootDir, options);
+  return snapshot;
+}
+
+/** Collects in-memory file/line edge samples for an existing snapshot without altering snapshot.json. */
+export async function collectEdgeSamplesForSnapshot(
+  rootDir: string,
+  snapshot: Snapshot,
+  options: { ignore?: readonly string[]; config?: SyneConfig; cache?: ScanFileCache } = {},
+): Promise<Record<string, EdgeSample[]>> {
+  const mergedIgnore = [
+    ...(options.config?.ignore ?? []),
+    ...(options.ignore ?? []),
+  ];
+  const cache = options.cache ?? createScanFileCache(rootDir);
+  const [files, workspaceMap] = await Promise.all([
+    discoverRepoFiles(rootDir, mergedIgnore),
+    discoverWorkspaces(rootDir),
+  ]);
+  const importResult = await scanImports({ rootDir, files, workspaceMap, cache });
+  const granularity = snapshot.moduleGraph.granularity;
+  const maxDepth = snapshot.moduleGraph.collapsedDepth ?? 2;
+
+  const sampleMapByEdge = new Map<string, Map<string, EdgeSample>>();
+  for (const info of importResult.files) {
+    const normFile = normalizePosixPath(info.file);
+    const fromId = granularity === 'file' ? normFile : deriveModuleId(normFile, maxDepth);
+
+    for (const imp of info.imports) {
+      if (!imp.resolvedFile) continue;
+      const normTarget = normalizePosixPath(imp.resolvedFile);
+      const toId = granularity === 'file' ? normTarget : deriveModuleId(normTarget, maxDepth);
+      if (fromId === toId) continue;
+
+      const key = edgeSampleKey(fromId, toId);
+      let bucket = sampleMapByEdge.get(key);
+      if (!bucket) {
+        bucket = new Map<string, EdgeSample>();
+        sampleMapByEdge.set(key, bucket);
+      }
+      const dedupeKey = `${normFile}\0${imp.line ?? 0}\0${imp.specifier}\0${normTarget}\0${imp.kind}`;
+      if (!bucket.has(dedupeKey)) {
+        bucket.set(dedupeKey, {
+          fromFile: normFile,
+          toFile: normTarget,
+          specifier: imp.specifier,
+          kind: imp.kind,
+          ...(imp.line !== undefined ? { line: imp.line } : {}),
+        });
+      }
+    }
+  }
+
+  const edgeSamples: Record<string, EdgeSample[]> = {};
+  for (const key of [...sampleMapByEdge.keys()].sort(compareAscii)) {
+    const samples = [...(sampleMapByEdge.get(key)?.values() ?? [])].sort((a, b) => {
+      const aType = a.kind === 'type' ? 1 : 0;
+      const bType = b.kind === 'type' ? 1 : 0;
+      if (aType !== bType) return aType - bType;
+      const fileCmp = compareAscii(a.fromFile, b.fromFile);
+      if (fileCmp !== 0) return fileCmp;
+      const lineCmp = (a.line ?? 0) - (b.line ?? 0);
+      if (lineCmp !== 0) return lineCmp;
+      const specCmp = compareAscii(a.specifier, b.specifier);
+      return specCmp !== 0 ? specCmp : compareAscii(a.toFile, b.toFile);
+    });
+    edgeSamples[key] = samples.slice(0, 3);
+  }
+  return edgeSamples;
+}
+
+function findNodesInWorkspace(ws: WorkspaceEntry, nodes: readonly ModuleNode[]): string[] {
+  const wsPath = normalizePosixPath(ws.path);
+  return nodes
+    .filter((n) => {
+      const nid = normalizePosixPath(n.id);
+      const npath = normalizePosixPath(n.path);
+      return (
+        nid === wsPath ||
+        nid.startsWith(`${wsPath}/`) ||
+        npath === wsPath ||
+        npath.startsWith(`${wsPath}/`)
+      );
+    })
+    .map((n) => normalizePosixPath(n.id))
+    .sort(compareAscii);
+}
+
+/** Extracts an N-hop architectural context slice around a target workspace, module, route, model, or service. */
 export function extractContext(snapshot: Snapshot, query: ContextQuery): ContextSlice {
   const target = query.target.trim();
   const depth = Math.max(1, Math.min(3, query.depth ?? 1));
   const maxTokens = Math.max(100, query.maxTokens ?? 1500);
+  const normTarget = normalizePosixPath(target);
   const targetLower = target.toLowerCase();
+  const targetUpper = target.toUpperCase();
+  const workspaces = snapshot.workspaces ?? [];
+  const granularity = snapshot.moduleGraph.granularity;
+  const collapsedDepth = snapshot.moduleGraph.collapsedDepth ?? 2;
+  const nodeMap = new Map<string, ModuleNode>(
+    snapshot.moduleGraph.nodes.map((n) => [normalizePosixPath(n.id), n]),
+  );
 
   let resolvedKind: ContextTargetKind | null = null;
   let matchedIds: string[] = [];
   const seedNodeIds = new Set<string>();
 
-  const matchingModules = snapshot.moduleGraph.nodes.filter(
-    (n) =>
-      n.id === target ||
-      n.path === target ||
-      n.id.toLowerCase().includes(targetLower) ||
-      n.path.toLowerCase().includes(targetLower),
-  );
-
-  if (matchingModules.length > 0) {
+  const setModuleResolution = (ids: string[]): void => {
     resolvedKind = 'module';
-    matchedIds = matchingModules.map((m) => m.id).sort(compareAscii);
+    matchedIds = [...new Set(ids)].sort(compareAscii);
     for (const id of matchedIds) seedNodeIds.add(id);
-  } else {
-    const matchingRoutes = snapshot.routes.filter(
-      (r) => r.path === target || r.path.toLowerCase().includes(targetLower),
+  };
+
+  const setWorkspaceResolution = (matchedWorkspaces: readonly WorkspaceEntry[]): void => {
+    resolvedKind = 'workspace';
+    matchedIds = [...new Set(matchedWorkspaces.map((w) => w.name))].sort(compareAscii);
+    for (const ws of matchedWorkspaces) {
+      for (const nid of findNodesInWorkspace(ws, snapshot.moduleGraph.nodes)) {
+        seedNodeIds.add(nid);
+      }
+    }
+  };
+
+  const setRouteResolution = (matchedRoutes: readonly RouteEntry[]): void => {
+    resolvedKind = 'route';
+    matchedIds = [...new Set(matchedRoutes.map((r) => `${r.method} ${r.path}`))].sort(
+      compareAscii,
     );
-    if (matchingRoutes.length > 0) {
-      resolvedKind = 'route';
-      matchedIds = [...new Set(matchingRoutes.map((r) => `${r.method} ${r.path}`))].sort(
-        compareAscii,
-      );
-      for (const r of matchingRoutes) seedNodeIds.add(r.module);
-    } else {
-      const matchingModels = snapshot.dataModels.filter(
-        (m) => m.name.toLowerCase() === targetLower || m.name.toLowerCase().includes(targetLower),
-      );
-      if (matchingModels.length > 0) {
-        resolvedKind = 'model';
-        matchedIds = matchingModels.map((m) => m.name).sort(compareAscii);
-        for (const n of snapshot.moduleGraph.nodes) {
-          if (n.layer === 'data') seedNodeIds.add(n.id);
-        }
+    for (const r of matchedRoutes) {
+      const mod = normalizePosixPath(r.module);
+      if (nodeMap.has(mod)) {
+        seedNodeIds.add(mod);
       } else {
-        const matchingServices = snapshot.infra.services.filter(
-          (s) =>
-            s.id.toLowerCase() === targetLower ||
-            s.name.toLowerCase() === targetLower ||
-            s.id.toLowerCase().includes(targetLower) ||
-            s.name.toLowerCase().includes(targetLower),
-        );
-        if (matchingServices.length > 0) {
-          resolvedKind = 'service';
-          matchedIds = matchingServices.map((s) => s.id).sort(compareAscii);
-          for (const n of snapshot.moduleGraph.nodes) {
-            if (n.layer === 'infra' || n.layer === 'data') seedNodeIds.add(n.id);
-          }
+        const derived =
+          granularity === 'file'
+            ? normalizePosixPath(r.file)
+            : deriveModuleId(r.file, collapsedDepth);
+        if (nodeMap.has(derived)) seedNodeIds.add(derived);
+      }
+    }
+  };
+
+  const setModelResolution = (matchedModels: readonly DataModel[]): void => {
+    resolvedKind = 'model';
+    matchedIds = [...new Set(matchedModels.map((m) => m.name))].sort(compareAscii);
+    for (const m of matchedModels) {
+      const derived =
+        granularity === 'file'
+          ? normalizePosixPath(m.source)
+          : deriveModuleId(m.source, collapsedDepth);
+      if (nodeMap.has(derived)) seedNodeIds.add(derived);
+    }
+    if (seedNodeIds.size === 0) {
+      for (const n of snapshot.moduleGraph.nodes) {
+        if (n.layer === 'data') seedNodeIds.add(n.id);
+      }
+    }
+    if (seedNodeIds.size === 0) {
+      const tokens = new Set<string>();
+      for (const m of matchedModels) {
+        const lower = m.name.toLowerCase();
+        tokens.add(lower);
+        if (!lower.endsWith('s')) tokens.add(`${lower}s`);
+      }
+      for (const n of snapshot.moduleGraph.nodes) {
+        const segs = normalizePosixPath(n.path)
+          .toLowerCase()
+          .split('/')
+          .flatMap((s) => s.split(/[-_.]/))
+          .filter(Boolean);
+        if (segs.some((seg) => tokens.has(seg))) {
+          seedNodeIds.add(n.id);
         }
       }
+    }
+  };
+
+  const setServiceResolution = (matchedServices: readonly InfraService[]): void => {
+    resolvedKind = 'service';
+    matchedIds = [...new Set(matchedServices.map((s) => s.id))].sort(compareAscii);
+    for (const n of snapshot.moduleGraph.nodes) {
+      if (n.layer === 'infra' || n.layer === 'data') seedNodeIds.add(n.id);
+    }
+  };
+
+  // Exact-first resolution: workspace name -> module/file -> workspace path -> route -> model -> service -> partial fallbacks.
+  const exactWsByName = workspaces.filter((ws) => ws.name === target);
+  if (exactWsByName.length > 0) {
+    setWorkspaceResolution(exactWsByName);
+  } else {
+    const exactModule =
+      nodeMap.get(normTarget) ??
+      snapshot.moduleGraph.nodes.find((n) => normalizePosixPath(n.path) === normTarget);
+    if (exactModule) {
+      setModuleResolution([normalizePosixPath(exactModule.id)]);
+    } else if (!normTarget.startsWith('/') && !normTarget.startsWith('@')) {
+      const isWorkspacePath = workspaces.some(
+        (ws) => normalizePosixPath(ws.path) === normTarget,
+      );
+      if (normTarget.includes('.') && !normTarget.endsWith('/')) {
+        const derived =
+          granularity === 'file' ? normTarget : deriveModuleId(normTarget, collapsedDepth);
+        if (nodeMap.has(derived)) {
+          setModuleResolution([derived]);
+        }
+      } else if (normTarget.includes('/') && !isWorkspacePath) {
+        const ancestors = [...nodeMap.keys()]
+          .filter((id) => normTarget.startsWith(`${id}/`))
+          .sort((a, b) => b.length - a.length || compareAscii(a, b));
+        if (ancestors[0]) {
+          setModuleResolution([ancestors[0]]);
+        }
+      }
+    }
+  }
+
+  if (resolvedKind === null) {
+    const exactWsByPath = workspaces.filter(
+      (ws) => normalizePosixPath(ws.path) === normTarget,
+    );
+    if (exactWsByPath.length > 0) {
+      setWorkspaceResolution(exactWsByPath);
+    }
+  }
+
+  if (resolvedKind === null) {
+    const exactRoutes = snapshot.routes.filter(
+      (r) =>
+        r.path === target ||
+        `${r.method} ${r.path}`.toUpperCase() === targetUpper,
+    );
+    if (exactRoutes.length > 0) {
+      setRouteResolution(exactRoutes);
+    }
+  }
+
+  if (resolvedKind === null) {
+    const exactModelsCase = snapshot.dataModels.filter((m) => m.name === target);
+    const exactModels =
+      exactModelsCase.length > 0
+        ? exactModelsCase
+        : snapshot.dataModels.filter((m) => m.name.toLowerCase() === targetLower);
+    if (exactModels.length > 0) {
+      setModelResolution(exactModels);
+    }
+  }
+
+  if (resolvedKind === null) {
+    const exactServices = snapshot.infra.services.filter(
+      (s) =>
+        s.id.toLowerCase() === targetLower || s.name.toLowerCase() === targetLower,
+    );
+    if (exactServices.length > 0) {
+      setServiceResolution(exactServices);
+    }
+  }
+
+  if (resolvedKind === null) {
+    const partialWs = workspaces.filter(
+      (ws) =>
+        ws.name.toLowerCase().includes(targetLower) ||
+        normalizePosixPath(ws.path).toLowerCase().includes(targetLower),
+    );
+    if (partialWs.length > 0) {
+      setWorkspaceResolution(partialWs);
+    }
+  }
+
+  if (resolvedKind === null) {
+    const partialModules = snapshot.moduleGraph.nodes.filter(
+      (n) =>
+        n.id.toLowerCase().includes(targetLower) ||
+        n.path.toLowerCase().includes(targetLower),
+    );
+    if (partialModules.length > 0) {
+      setModuleResolution(partialModules.map((m) => normalizePosixPath(m.id)));
+    }
+  }
+
+  if (resolvedKind === null) {
+    const partialRoutes = snapshot.routes.filter((r) =>
+      r.path.toLowerCase().includes(targetLower),
+    );
+    if (partialRoutes.length > 0) {
+      setRouteResolution(partialRoutes);
+    }
+  }
+
+  if (resolvedKind === null) {
+    const partialModels = snapshot.dataModels.filter((m) =>
+      m.name.toLowerCase().includes(targetLower),
+    );
+    if (partialModels.length > 0) {
+      setModelResolution(partialModels);
+    }
+  }
+
+  if (resolvedKind === null) {
+    const partialServices = snapshot.infra.services.filter(
+      (s) =>
+        s.id.toLowerCase().includes(targetLower) ||
+        s.name.toLowerCase().includes(targetLower),
+    );
+    if (partialServices.length > 0) {
+      setServiceResolution(partialServices);
     }
   }
 
@@ -681,6 +1009,7 @@ export function extractContext(snapshot: Snapshot, query: ContextQuery): Context
     target,
     resolvedKind,
     matchedIds,
+    seedModules: [...seedNodeIds].sort(compareAscii),
     nodes,
     edges,
     routes,
@@ -695,19 +1024,35 @@ export async function findMatchingFileModule(
   rootDir: string,
   snapshot: Snapshot,
   target: string,
+  extraIgnore: readonly string[] = [],
 ): Promise<{ matchedFile: string; moduleId: string } | null> {
-  const needle = target.trim().toLowerCase();
+  const needle = normalizePosixPath(target.trim()).toLowerCase();
   if (!needle) return null;
 
-  const files = await discoverRepoFiles(rootDir);
-  const matchedFile = files.find((f) => {
-    const lower = f.toLowerCase();
+  const files = await discoverRepoFiles(rootDir, extraIgnore);
+  const rankFile = (file: string): number => {
+    const lower = file.toLowerCase();
     const lastSlash = lower.lastIndexOf('/');
     const base = lastSlash >= 0 ? lower.slice(lastSlash + 1) : lower;
     const dotIdx = base.lastIndexOf('.');
     const stem = dotIdx > 0 ? base.slice(0, dotIdx) : base;
-    return lower === needle || base === needle || stem === needle || lower.includes(needle);
-  });
+    if (lower === needle) return 0;
+    if (base === needle) return 1;
+    if (stem === needle) return 2;
+    if (lower.includes(needle)) return 3;
+    return 99;
+  };
+
+  let matchedFile: string | undefined;
+  let bestRank = 99;
+  for (const f of files) {
+    const rank = rankFile(f);
+    if (rank < bestRank) {
+      bestRank = rank;
+      matchedFile = f;
+      if (rank === 0) break;
+    }
+  }
   if (!matchedFile) return null;
 
   const normalizedFile = normalizePosixPath(matchedFile);

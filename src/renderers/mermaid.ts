@@ -1,5 +1,6 @@
 import { detectCycles, inferLayer, type ContextSlice } from '../core/graph.js';
 import {
+  SYNE_VERSION,
   compareAscii,
   normalizePosixPath,
   type ArchitectureLayer,
@@ -10,7 +11,7 @@ import {
   type Snapshot,
 } from '../schema/snapshot.js';
 
-export type MermaidGroupBy = 'layer' | 'domain';
+export type MermaidGroupBy = 'layer' | 'domain' | 'workspace';
 
 export type MermaidDirection = 'LR' | 'TD';
 
@@ -21,6 +22,7 @@ export interface MermaidRenderOptions {
   maxEdges?: number;
   maxDepth?: number;
   includeInfra?: boolean;
+  customLayers?: Record<string, string[]>;
 }
 
 export interface MermaidRenderResult {
@@ -87,8 +89,13 @@ function collapsePathByDepth(nodePath: string, maxDepth: number): string {
   if (normalized === '.' || normalized === 'root') return normalized;
   const segments = normalized.split('/').filter(Boolean);
   const bounded = Math.max(1, maxDepth);
-  const effectiveDepth =
-    segments[0] === 'src' && segments.length > 1 ? bounded + 1 : bounded;
+  const isTopSrc = segments[0] === 'src' && segments.length > 1;
+  const isMonorepoSrc =
+    bounded >= 3 &&
+    segments.length > 3 &&
+    /^(?:apps|packages|services)$/.test(segments[0] ?? '') &&
+    segments[2] === 'src';
+  const effectiveDepth = isTopSrc || isMonorepoSrc ? bounded + 1 : bounded;
   return segments.slice(0, effectiveDepth).join('/');
 }
 
@@ -117,7 +124,11 @@ function mergeParallelEdges(edges: readonly ModuleEdge[]): ModuleEdge[] {
   });
 }
 
-function foldGraphByDepth(graph: ModuleGraph, maxDepth: number): ModuleGraph {
+function foldGraphByDepth(
+  graph: ModuleGraph,
+  maxDepth: number,
+  customLayers?: Record<string, string[]>,
+): ModuleGraph {
   const remap = new Map<string, string>();
   const bucketMap = new Map<string, { path: string; files: number; domains: Set<string> }>();
 
@@ -160,7 +171,7 @@ function foldGraphByDepth(graph: ModuleGraph, maxDepth: number): ModuleGraph {
       return {
         id,
         path: data.path,
-        layer: inferLayer(data.path),
+        layer: inferLayer(data.path, undefined, customLayers),
         files: data.files,
         fanIn: inDeg.get(id) ?? 0,
         fanOut: outDeg.get(id) ?? 0,
@@ -300,12 +311,18 @@ export function renderMermaid(
   let workingGraph: ModuleGraph = {
     granularity: snapshot.moduleGraph.granularity,
     collapsedDepth: snapshot.moduleGraph.collapsedDepth,
-    nodes: [...snapshot.moduleGraph.nodes].sort((a, b) => compareAscii(a.id, b.id)),
+    nodes: [...snapshot.moduleGraph.nodes]
+      .map((node) =>
+        options.customLayers
+          ? { ...node, layer: inferLayer(node.path, undefined, options.customLayers) }
+          : node,
+      )
+      .sort((a, b) => compareAscii(a.id, b.id)),
     edges: mergeParallelEdges(snapshot.moduleGraph.edges),
   };
 
   if (options.maxDepth !== undefined || workingGraph.nodes.length > maxNodes) {
-    workingGraph = foldGraphByDepth(workingGraph, maxDepth);
+    workingGraph = foldGraphByDepth(workingGraph, maxDepth, options.customLayers);
   }
 
   const cycles = detectCycles(workingGraph);
@@ -419,13 +436,52 @@ export function renderMermaid(
   }
 
   // Group nodes into subgraphs
-  const groups = new Map<string, ModuleNode[]>();
+  const workspaces = snapshot.workspaces ?? [];
+  const resolveWorkspaceGroup = (
+    node: ModuleNode,
+  ): { key: string; title: string } => {
+    const nid = normalizePosixPath(node.id);
+    const npath = normalizePosixPath(node.path);
+    let best: { name: string; path: string } | undefined;
+    for (const ws of workspaces) {
+      const wsPath = normalizePosixPath(ws.path);
+      if (
+        nid === wsPath ||
+        nid.startsWith(`${wsPath}/`) ||
+        npath === wsPath ||
+        npath.startsWith(`${wsPath}/`)
+      ) {
+        if (!best || wsPath.length > best.path.length) {
+          best = { name: ws.name, path: wsPath };
+        }
+      }
+    }
+    return best
+      ? { key: `ws:${best.name}`, title: `${best.name} (${best.path})` }
+      : { key: 'ws:__root__', title: 'Repository Root' };
+  };
+
+  const groups = new Map<string, { title: string; nodes: ModuleNode[] }>();
   for (const node of visibleNodes) {
-    const groupKey =
-      groupBy === 'domain' ? (node.domain ?? LAYER_LABELS[node.layer]) : node.layer;
-    const list = groups.get(groupKey) ?? [];
-    list.push(node);
-    groups.set(groupKey, list);
+    let groupKey: string;
+    let groupTitle: string;
+    if (groupBy === 'workspace') {
+      const resolved = resolveWorkspaceGroup(node);
+      groupKey = resolved.key;
+      groupTitle = resolved.title;
+    } else if (groupBy === 'domain') {
+      groupKey = node.domain ?? LAYER_LABELS[node.layer];
+      groupTitle = groupKey;
+    } else {
+      groupKey = node.layer;
+      groupTitle = LAYER_LABELS[node.layer];
+    }
+    const existingGroup = groups.get(groupKey);
+    if (existingGroup) {
+      existingGroup.nodes.push(node);
+    } else {
+      groups.set(groupKey, { title: groupTitle, nodes: [node] });
+    }
   }
 
   const orderedGroupKeys =
@@ -434,11 +490,11 @@ export function renderMermaid(
       : [...groups.keys()].sort(compareAscii);
 
   for (const key of orderedGroupKeys) {
-    const groupNodes = (groups.get(key) ?? []).sort((a, b) => compareAscii(a.id, b.id));
-    const title =
-      groupBy === 'layer' ? LAYER_LABELS[key as ArchitectureLayer] : key;
+    const groupEntry = groups.get(key);
+    if (!groupEntry) continue;
+    const groupNodes = [...groupEntry.nodes].sort((a, b) => compareAscii(a.id, b.id));
     const sgId = allocSubgraph(key);
-    lines.push(`  subgraph ${sgId}["${escapeMermaidLabel(title)}"]`);
+    lines.push(`  subgraph ${sgId}["${escapeMermaidLabel(groupEntry.title)}"]`);
     for (const node of groupNodes) {
       const mId = allocNode(node.id);
       const displayText =
@@ -546,8 +602,10 @@ export function renderContextMermaid(
     }
   }
 
+  const focusSource =
+    slice.seedModules && slice.seedModules.length > 0 ? slice.seedModules : slice.matchedIds;
   const focusIds = nodes
-    .filter((n) => slice.matchedIds.includes(n.id))
+    .filter((n) => focusSource.includes(n.id))
     .map((n) => alloc(n.id))
     .sort(compareAscii);
 
@@ -576,7 +634,7 @@ export function renderArchitectureDoc(
   const lines: string[] = [
     `# Architecture Map — ${snapshot.meta.name}`,
     '',
-    '> Generated deterministically by **syne** v0.1.',
+    `> Generated deterministically by **syne** v${SYNE_VERSION}.`,
     '',
     '| Metric | Value |',
     '| :--- | :--- |',

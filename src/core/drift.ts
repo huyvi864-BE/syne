@@ -1,9 +1,16 @@
+import { execFile } from 'node:child_process';
+import path from 'node:path';
+import { promisify } from 'node:util';
 import {
   canonicalizeSnapshot,
   compareAscii,
+  normalizePosixPath,
+  parseSnapshot,
   type DataModel,
   type Snapshot,
 } from '../schema/snapshot.js';
+
+const execFileAsync = promisify(execFile);
 
 export type DriftStatus = 'clean' | 'drift';
 
@@ -13,6 +20,7 @@ export type DriftCategory =
   | 'model'
   | 'module'
   | 'edge'
+  | 'workspace'
   | 'metric';
 
 export type DriftChangeKind = 'added' | 'removed' | 'modified';
@@ -409,6 +417,41 @@ export function diffSnapshots(baseline: Snapshot, current: Snapshot): DriftRepor
     }
   }
 
+  // 7b. Workspaces (monorepo packages)
+  const prevWorkspaces = new Map((prev.workspaces ?? []).map((ws) => [ws.name, ws]));
+  const nextWorkspaces = new Map((next.workspaces ?? []).map((ws) => [ws.name, ws]));
+  for (const [name, ws] of prevWorkspaces) {
+    const after = nextWorkspaces.get(name);
+    if (!after) {
+      items.push({
+        category: 'workspace',
+        change: 'removed',
+        risk: 'breaking',
+        id: `workspace:${name}`,
+        summary: `Removed workspace "${name}" (${ws.path})`,
+      });
+    } else if (after.path !== ws.path) {
+      items.push({
+        category: 'workspace',
+        change: 'modified',
+        risk: 'structural',
+        id: `workspace:${name}`,
+        summary: `Moved workspace "${name}" (${ws.path} -> ${after.path})`,
+      });
+    }
+  }
+  for (const [name, ws] of nextWorkspaces) {
+    if (!prevWorkspaces.has(name)) {
+      items.push({
+        category: 'workspace',
+        change: 'added',
+        risk: 'structural',
+        id: `workspace:${name}`,
+        summary: `Added workspace "${name}" (${ws.path})`,
+      });
+    }
+  }
+
   // 8. Metrics
   const metricKeys = Object.keys(prev.metrics) as Array<keyof Snapshot['metrics']>;
   metricKeys.sort(compareAscii);
@@ -461,4 +504,68 @@ export function diffSnapshots(baseline: Snapshot, current: Snapshot): DriftRepor
     metricDeltas,
     summary,
   };
+}
+
+/** Loads and validates a historical snapshot JSON from a git ref (e.g. "main", "HEAD~1", commit SHA). */
+export async function loadSnapshotFromGitRef(
+  rootDir: string,
+  gitRef: string,
+  snapshotPath = '.syne/snapshot.json',
+): Promise<Snapshot> {
+  const ref = gitRef.trim();
+  if (!ref || ref.startsWith('-') || /[\s\0]/.test(ref)) {
+    throw new Error(`Invalid git reference: "${gitRef}"`);
+  }
+
+  const resolvedRoot = path.resolve(rootDir);
+  let repoTopLevel = resolvedRoot;
+  try {
+    const { stdout } = await execFileAsync('git', ['rev-parse', '--show-toplevel'], {
+      cwd: resolvedRoot,
+      encoding: 'utf8',
+    });
+    const trimmedTop = stdout.trim();
+    if (trimmedTop) {
+      repoTopLevel = path.resolve(trimmedTop);
+    }
+  } catch (err) {
+    throw new Error(
+      `Failed to resolve git repository root at "${resolvedRoot}": ${(err as Error).message}`,
+    );
+  }
+
+  const absSnapshot = path.isAbsolute(snapshotPath)
+    ? path.resolve(snapshotPath)
+    : path.resolve(resolvedRoot, snapshotPath);
+  const gitRelPath = normalizePosixPath(path.relative(repoTopLevel, absSnapshot));
+  if (!gitRelPath || gitRelPath.startsWith('..') || path.isAbsolute(gitRelPath)) {
+    throw new Error(
+      `Snapshot path "${snapshotPath}" must reside inside the git repository root`,
+    );
+  }
+
+  let rawJson: string;
+  try {
+    const { stdout } = await execFileAsync('git', ['show', `${ref}:${gitRelPath}`], {
+      cwd: repoTopLevel,
+      encoding: 'utf8',
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    rawJson = stdout;
+  } catch (err) {
+    throw new Error(
+      `Could not load "${gitRelPath}" from git ref "${ref}": ${(err as Error).message}`,
+    );
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch (err) {
+    throw new Error(
+      `Invalid JSON in "${gitRelPath}" at git ref "${ref}": ${(err as Error).message}`,
+    );
+  }
+
+  return parseSnapshot(parsed);
 }

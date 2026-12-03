@@ -12,7 +12,7 @@ import {
 } from '../schema/snapshot.js';
 import { deriveModuleId } from '../scanners/files.js';
 import { extractPackageJsonEntryFiles } from '../scanners/infra.js';
-import { detectCycles } from './graph.js';
+import { detectCycles, edgeSampleKey, type EdgeSample } from './graph.js';
 
 export { extractPackageJsonEntryFiles };
 
@@ -44,6 +44,7 @@ export interface RulesConfig {
   moduleFiles?: Record<string, readonly string[]>;
   packageJson?: Record<string, unknown>;
   packageEntryPaths?: readonly string[];
+  edgeSamples?: Record<string, EdgeSample[]>;
 }
 
 export interface RuleIssue {
@@ -51,6 +52,7 @@ export interface RuleIssue {
   severity: RuleSeverity;
   message: string;
   targets: string[];
+  locations?: string[];
 }
 
 export interface CheckResult {
@@ -312,14 +314,64 @@ export function evaluateRules(
     incomingByNode.get(edge.to)!.add(edge.from);
   }
 
+  const formatSampleLine = (sample: EdgeSample): string =>
+    `${sample.fromFile}${sample.line !== undefined ? `:${sample.line}` : ''} -> ${sample.specifier} (${sample.toFile})`;
+
+  const lookupEdgeLocations = (
+    fromModule: string,
+    toModule: string,
+    limit = 3,
+    runtimeOnly = true,
+  ): string[] => {
+    const samples = config.edgeSamples?.[edgeSampleKey(fromModule, toModule)];
+    if (!samples || samples.length === 0) return [];
+    const filtered = runtimeOnly ? samples.filter((s) => s.kind !== 'type') : samples;
+    const pool = filtered.length > 0 ? filtered : samples;
+    const unique: string[] = [];
+    const seen = new Set<string>();
+    for (const s of pool) {
+      const formatted = formatSampleLine(s);
+      if (!seen.has(formatted)) {
+        seen.add(formatted);
+        unique.push(formatted);
+        if (unique.length >= limit) break;
+      }
+    }
+    return unique;
+  };
+
   // 1. Circular dependency detection via Tarjan SCC.
   const cycles = detectCycles(snapshot.moduleGraph);
   for (const cycle of cycles) {
+    const cycleLocations: string[] = [];
+    const seenCycleLocs = new Set<string>();
+    const hopPairs: Array<[string, string]> = [];
+    if (cycle.nodes.length === 1 && cycle.nodes[0]) {
+      hopPairs.push([cycle.nodes[0], cycle.nodes[0]]);
+    } else {
+      for (let i = 0; i < cycle.nodes.length; i++) {
+        const fromMod = cycle.nodes[i];
+        const toMod = cycle.nodes[(i + 1) % cycle.nodes.length];
+        if (fromMod && toMod) hopPairs.push([fromMod, toMod]);
+      }
+    }
+    for (const [fromMod, toMod] of hopPairs) {
+      for (const loc of lookupEdgeLocations(fromMod, toMod, 2)) {
+        if (!seenCycleLocs.has(loc)) {
+          seenCycleLocs.add(loc);
+          cycleLocations.push(loc);
+          if (cycleLocations.length >= 4) break;
+        }
+      }
+      if (cycleLocations.length >= 4) break;
+    }
+
     issues.push({
       ruleId: 'no-circular-deps',
       severity: severityOf('no-circular-deps'),
       message: `Circular dependency detected across modules: ${cycle.nodes.join(' -> ')}`,
       targets: [...cycle.nodes],
+      ...(cycleLocations.length > 0 ? { locations: cycleLocations } : {}),
     });
   }
 
@@ -354,12 +406,14 @@ export function evaluateRules(
       const message = rule.message
         ? `${rule.message} ("${edge.from}" [${rule.from}] -> "${edge.to}" [${rule.to}])`
         : `Forbidden import: "${edge.from}" (${rule.from}) imports "${edge.to}" (${rule.to})`;
+      const locations = lookupEdgeLocations(edge.from, edge.to, 3);
 
       issues.push({
         ruleId: 'forbidden-imports',
         severity,
         message,
         targets: [edge.from, edge.to],
+        ...(locations.length > 0 ? { locations } : {}),
       });
     }
   }
@@ -404,11 +458,13 @@ export function evaluateRules(
     if (seenBoundaryEdges.has(dedupeKey)) continue;
     seenBoundaryEdges.add(dedupeKey);
 
+    const locations = lookupEdgeLocations(edge.from, edge.to, 3);
     issues.push({
       ruleId: 'layer-boundaries',
       severity: severityOf('layer-boundaries'),
       message: `Layer boundary violation: "${edge.from}" (${violatedFrom}) imports "${edge.to}" (${violatedTo})`,
       targets: [edge.from, edge.to],
+      ...(locations.length > 0 ? { locations } : {}),
     });
   }
 

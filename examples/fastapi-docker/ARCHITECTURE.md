@@ -1,6 +1,6 @@
 # Architecture Map — fastapi-docker
 
-> Generated deterministically by **syne** v0.1.
+> Generated deterministically by **syne** v0.3.0.
 
 | Metric | Value |
 | :--- | :--- |

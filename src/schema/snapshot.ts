@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+export const SYNE_VERSION = '0.3.0' as const;
 export const SNAPSHOT_SCHEMA_VERSION = '0.1' as const;
 export const SNAPSHOT_SIZE_BUDGET_BYTES = 15_360;
 

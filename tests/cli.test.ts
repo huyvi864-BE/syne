@@ -146,4 +146,62 @@ describe('CLI commands end-to-end', () => {
     expect(ctxRes.stdout).toContain('src/beta');
     expect(ctxRes.stdout.length).toBeLessThanOrEqual(800 * 4);
   });
+
+  it('init auto-scans repository by default (and skips scan with --no-scan), and scan supports --group-by workspace & context --live', async () => {
+    const repoA = await makeTempRepo();
+    await mkdir(path.join(repoA, 'src/domain'), { recursive: true });
+    await writeFile(path.join(repoA, 'package.json'), JSON.stringify({ name: 'init-autoscan' }));
+    await writeFile(path.join(repoA, 'src/domain/order.ts'), 'export const order = 1;\n');
+
+    const initAuto = await runCliCommand(['init', repoA, '--agent', 'codex', '--yes', '--json']);
+    expect(initAuto.exitCode).toBe(0);
+    const parsedAuto = JSON.parse(initAuto.stdout);
+    expect(parsedAuto.initialScan.modules).toBe(1);
+    const autoSnap = await readFile(path.join(repoA, '.syne/snapshot.json'), 'utf8');
+    const autoDoc = await readFile(path.join(repoA, 'ARCHITECTURE.md'), 'utf8');
+    expect(autoSnap).toContain('src/domain');
+    expect(autoDoc).toContain('## 1. System Container Diagram');
+
+    const repoB = await makeTempRepo();
+    await mkdir(path.join(repoB, 'src/domain'), { recursive: true });
+    await writeFile(path.join(repoB, 'package.json'), JSON.stringify({ name: 'init-noscan' }));
+    await writeFile(path.join(repoB, 'src/domain/order.ts'), 'export const order = 1;\n');
+
+    const initNoScan = await runCliCommand([
+      'init',
+      repoB,
+      '--agent',
+      'codex',
+      '--yes',
+      '--no-scan',
+    ]);
+    expect(initNoScan.exitCode).toBe(0);
+    await expect(readFile(path.join(repoB, '.syne/snapshot.json'), 'utf8')).rejects.toThrow();
+
+    // Verify scan --group-by workspace + context --live pick up newly created module without rescanning to disk.
+    await mkdir(path.join(repoA, 'packages/core/src'), { recursive: true });
+    await writeFile(
+      path.join(repoA, 'package.json'),
+      JSON.stringify({ name: 'ws-cli', private: true, workspaces: ['packages/*'] }),
+    );
+    await writeFile(
+      path.join(repoA, 'packages/core/package.json'),
+      JSON.stringify({ name: '@ws/core', main: './src/index.ts' }),
+    );
+    await writeFile(path.join(repoA, 'packages/core/src/index.ts'), 'export const core = 1;\n');
+
+    const wsScan = await runCliCommand(['scan', repoA, '--group-by', 'workspace']);
+    expect(wsScan.exitCode).toBe(0);
+    const wsDoc = await readFile(path.join(repoA, 'ARCHITECTURE.md'), 'utf8');
+    expect(wsDoc).toContain('@ws/core (packages/core)');
+
+    await mkdir(path.join(repoA, 'packages/billing/src'), { recursive: true });
+    await writeFile(
+      path.join(repoA, 'packages/billing/src/invoice.ts'),
+      'export const invoice = 2;\n',
+    );
+    const liveCtx = await runCliCommand(['context', 'packages/billing', repoA, '--live']);
+    expect(liveCtx.exitCode).toBe(0);
+    expect(liveCtx.stdout).toContain('packages/billing');
+  });
 });

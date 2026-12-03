@@ -9,6 +9,7 @@ import {
   readTextFileSafe,
   stripJsComments,
   stripPythonComments,
+  type ScanFileCache,
 } from './files.js';
 import {
   loadTsConfig,
@@ -30,6 +31,8 @@ export interface RawImportEdge {
   /** Resolved target file path (POSIX relative to rootDir), or null if external/unresolved. */
   resolvedFile: string | null;
   kind: EdgeKind;
+  /** 1-based source line number where this import appears (in-memory diagnostic only). */
+  line?: number;
 }
 
 export interface FileImportInfo {
@@ -45,6 +48,8 @@ export interface ImportScanOptions {
   files: readonly string[];
   /** Optional pre-discovered monorepo workspace map. */
   workspaceMap?: WorkspaceMap;
+  /** Optional shared per-scan file cache. */
+  cache?: ScanFileCache;
 }
 
 export interface ImportScanResult {
@@ -120,19 +125,60 @@ const PYTHON_STDLIB = new Set([
 const IMPORT_CLAUSE_PATTERN =
   '(?:[A-Za-z_$][\\w$]*(?:\\s*,\\s*(?:\\*\\s+as\\s+[A-Za-z_$][\\w$]*|\\{[^}]*\\}))?|\\*\\s+as\\s+[A-Za-z_$][\\w$]*|\\{[^}]*\\})';
 
+function buildLineStarts(source: string): number[] {
+  const starts = [0];
+  for (let i = 0; i < source.length; i++) {
+    if (source.charCodeAt(i) === 10) {
+      starts.push(i + 1);
+    }
+  }
+  return starts;
+}
+
+function offsetToLine(lineStarts: readonly number[], offset: number): number {
+  let low = 0;
+  let high = lineStarts.length - 1;
+  while (low <= high) {
+    const mid = (low + high) >>> 1;
+    const val = lineStarts[mid] ?? 0;
+    if (val <= offset) {
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return Math.max(1, high + 1);
+}
+
+function isInlineTypeOnlyClause(clause: string): boolean {
+  const trimmed = clause.trim();
+  if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) {
+    return false;
+  }
+  const inner = trimmed.slice(1, -1).trim();
+  if (!inner) return false;
+  const parts = inner
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean);
+  return parts.length > 0 && parts.every((part) => /^type\s+[A-Za-z_$]/.test(part));
+}
+
 function extractJsImports(
   fromFile: string,
   content: string,
   fileSet: ReadonlySet<string>,
   tsConfig: ResolvedTsConfig,
   workspaceMap?: WorkspaceMap,
+  strippedOverride?: string,
 ): { imports: RawImportEdge[]; externalPackages: string[]; unresolved: string[] } {
-  const stripped = stripJsComments(content);
+  const stripped = strippedOverride ?? stripJsComments(content);
+  const lineStarts = buildLineStarts(stripped);
   const edgeMap = new Map<string, RawImportEdge>();
   const externalPackages = new Set<string>();
   const unresolved = new Set<string>();
 
-  const addSpec = (specifier: string, kind: EdgeKind): void => {
+  const addSpec = (specifier: string, kind: EdgeKind, offset?: number): void => {
     const cleanSpec = specifier.trim();
     if (!cleanSpec) return;
     const { resolvedFile, isLocalAttempt, externalPackage } = resolveTsJsSpecifier(
@@ -146,12 +192,21 @@ function extractJsImports(
     if (isLocalAttempt && resolvedFile === null) {
       unresolved.add(`${fromFile}:${cleanSpec}`);
     }
+    const line = offset !== undefined ? offsetToLine(lineStarts, offset) : undefined;
     const key = `${cleanSpec}\0${kind}\0${resolvedFile ?? ''}`;
+    const existing = edgeMap.get(key);
+    if (existing) {
+      if (line !== undefined && (existing.line === undefined || line < existing.line)) {
+        existing.line = line;
+      }
+      return;
+    }
     edgeMap.set(key, {
       fromFile,
       specifier: cleanSpec,
       resolvedFile,
       kind,
+      ...(line !== undefined ? { line } : {}),
     });
   };
 
@@ -160,42 +215,50 @@ function extractJsImports(
     'g',
   );
   for (const m of stripped.matchAll(importTypeRe)) {
-    if (m[2]) addSpec(m[2], 'type');
+    if (m[2]) addSpec(m[2], 'type', m.index);
   }
 
   const exportTypeRe =
     /\bexport\s+type\s+(?:\*(?:\s+as\s+[A-Za-z_$][\w$]*)?|\{[^}]*\})\s*from\s*(['"])([^'"\r\n]+)\1/g;
   for (const m of stripped.matchAll(exportTypeRe)) {
-    if (m[2]) addSpec(m[2], 'type');
+    if (m[2]) addSpec(m[2], 'type', m.index);
   }
 
   const importFromRe = new RegExp(
-    `\\bimport\\s+(?!type\\b)${IMPORT_CLAUSE_PATTERN}\\s*from\\s*(['"])([^'"\\r\\n]+)\\1`,
+    `\\bimport\\s+(?!type\\b)(${IMPORT_CLAUSE_PATTERN})\\s*from\\s*(['"])([^'"\\r\\n]+)\\2`,
     'g',
   );
   for (const m of stripped.matchAll(importFromRe)) {
-    if (m[2]) addSpec(m[2], 'import');
+    const clause = m[1] ?? '';
+    const spec = m[3];
+    if (spec) {
+      addSpec(spec, isInlineTypeOnlyClause(clause) ? 'type' : 'import', m.index);
+    }
   }
 
   const sideEffectImportRe = /(?:^|[;\n])\s*import\s*(['"])([^'"\r\n]+)\1/g;
   for (const m of stripped.matchAll(sideEffectImportRe)) {
-    if (m[2]) addSpec(m[2], 'import');
+    if (m[2]) addSpec(m[2], 'import', m.index);
   }
 
   const exportFromRe =
-    /\bexport\s+(?!type\b)(?:\*(?:\s+as\s+[A-Za-z_$][\w$]*)?|\{[^}]*\})\s*from\s*(['"])([^'"\r\n]+)\1/g;
+    /\bexport\s+(?!type\b)(\*(?:\s+as\s+[A-Za-z_$][\w$]*)?|\{[^}]*\})\s*from\s*(['"])([^'"\r\n]+)\2/g;
   for (const m of stripped.matchAll(exportFromRe)) {
-    if (m[2]) addSpec(m[2], 'import');
+    const clause = m[1] ?? '';
+    const spec = m[3];
+    if (spec) {
+      addSpec(spec, isInlineTypeOnlyClause(clause) ? 'type' : 'import', m.index);
+    }
   }
 
   const requireRe = /\brequire\s*\(\s*(['"])([^'"\r\n]+)\1\s*\)/g;
   for (const m of stripped.matchAll(requireRe)) {
-    if (m[2]) addSpec(m[2], 'import');
+    if (m[2]) addSpec(m[2], 'import', m.index);
   }
 
   const dynamicImportRe = /\bimport\s*\(\s*(['"])([^'"\r\n]+)\1\s*\)/g;
   for (const m of stripped.matchAll(dynamicImportRe)) {
-    if (m[2]) addSpec(m[2], 'dynamic');
+    if (m[2]) addSpec(m[2], 'dynamic', m.index);
   }
 
   return {
@@ -290,13 +353,47 @@ function extractPythonImports(
   fromFile: string,
   content: string,
   fileSet: ReadonlySet<string>,
+  strippedOverride?: string,
 ): { imports: RawImportEdge[]; externalPackages: string[]; unresolved: string[] } {
-  const stripped = stripPythonComments(content);
+  const stripped = strippedOverride ?? stripPythonComments(content);
   const edgeMap = new Map<string, RawImportEdge>();
   const externalPackages = new Set<string>();
   const unresolved = new Set<string>();
 
-  const recordEdge = (specifier: string): void => {
+  // Preserve line counts across multiline parenthesized `from ... import (...)` blocks.
+  const logicalSource = stripped
+    .replace(/\\\r?\n/g, ' ')
+    .replace(/\(\s*([\s\S]*?)\s*\)/g, (full, inner: string) => {
+      if (!inner.includes('\n')) return full;
+      const newlineCount = inner.split('\n').length - 1;
+      return ` ${inner.replace(/\r?\n/g, ' ')} ${'\n'.repeat(newlineCount)}`;
+    });
+  const lineStarts = buildLineStarts(logicalSource);
+
+  const upsertPyEdge = (
+    specifier: string,
+    resolvedFile: string | null,
+    offset?: number,
+  ): void => {
+    const line = offset !== undefined ? offsetToLine(lineStarts, offset) : undefined;
+    const key = `${specifier}\0import\0${resolvedFile ?? ''}`;
+    const existing = edgeMap.get(key);
+    if (existing) {
+      if (line !== undefined && (existing.line === undefined || line < existing.line)) {
+        existing.line = line;
+      }
+      return;
+    }
+    edgeMap.set(key, {
+      fromFile,
+      specifier,
+      resolvedFile,
+      kind: 'import',
+      ...(line !== undefined ? { line } : {}),
+    });
+  };
+
+  const recordEdge = (specifier: string, offset?: number): void => {
     const { resolvedFile, isLocalAttempt, externalPackage } = resolvePythonSpecifier(
       fromFile,
       specifier,
@@ -306,21 +403,8 @@ function extractPythonImports(
     if (isLocalAttempt && resolvedFile === null) {
       unresolved.add(`${fromFile}:${specifier}`);
     }
-    const key = `${specifier}\0import\0${resolvedFile ?? ''}`;
-    edgeMap.set(key, {
-      fromFile,
-      specifier,
-      resolvedFile,
-      kind: 'import',
-    });
+    upsertPyEdge(specifier, resolvedFile, offset);
   };
-
-  // Join explicit line continuations and parenthesized `from ... import (...)` blocks.
-  const logicalSource = stripped
-    .replace(/\\\r?\n/g, ' ')
-    .replace(/\(\s*([\s\S]*?)\s*\)/g, (full, inner: string) =>
-      inner.includes('\n') ? ` ${inner.replace(/\r?\n/g, ' ')} ` : full,
-    );
 
   const fromImportRe = /^[ \t]*from[ \t]+(\.+[\w.]*|[\w.]+)[ \t]+import[ \t]+([^\r\n]+)/gm;
   for (const m of logicalSource.matchAll(fromImportRe)) {
@@ -333,7 +417,7 @@ function extractPythonImports(
       for (const part of importedNames.split(',')) {
         const cleanName = part.trim().split(/\s+as\s+/)[0]?.trim();
         if (cleanName && cleanName !== '*') {
-          recordEdge(`${mod}${cleanName}`);
+          recordEdge(`${mod}${cleanName}`, m.index);
         }
       }
       continue;
@@ -351,20 +435,14 @@ function extractPythonImports(
       const attempt = resolvePythonSpecifier(fromFile, candidateSpec, fileSet);
       if (attempt.resolvedFile) {
         resolvedSubmodule = true;
-        const key = `${candidateSpec}\0import\0${attempt.resolvedFile}`;
-        edgeMap.set(key, {
-          fromFile,
-          specifier: candidateSpec,
-          resolvedFile: attempt.resolvedFile,
-          kind: 'import',
-        });
+        upsertPyEdge(candidateSpec, attempt.resolvedFile, m.index);
       } else {
         hasNonSubmodule = true;
       }
     }
 
     if (!resolvedSubmodule || hasNonSubmodule) {
-      recordEdge(mod);
+      recordEdge(mod, m.index);
     }
   }
 
@@ -373,7 +451,7 @@ function extractPythonImports(
     const list = m[1] ?? '';
     for (const part of list.split(',')) {
       const mod = part.trim().split(/\s+as\s+/)[0]?.trim();
-      if (mod) recordEdge(mod);
+      if (mod) recordEdge(mod, m.index);
     }
   }
 
@@ -406,23 +484,34 @@ export async function scanImports(options: ImportScanOptions): Promise<ImportSca
     }
   }
 
-  const fileContents = await mapBounded(candidates, 24, async (file) => ({
-    file,
-    content: await readTextFileSafe(options.rootDir, file),
-  }));
+  const fileContents = await mapBounded(candidates, 24, async (file) => {
+    const ext = path.posix.extname(file).toLowerCase();
+    if (options.cache) {
+      const stripped =
+        ext === '.py'
+          ? await options.cache.readPyStripped(file)
+          : await options.cache.readJsStripped(file);
+      return { file, content: stripped, isStripped: true };
+    }
+    return {
+      file,
+      content: await readTextFileSafe(options.rootDir, file),
+      isStripped: false,
+    };
+  });
 
   const files: FileImportInfo[] = [];
   const unresolvedSet = new Set<string>();
 
-  for (const { file, content } of fileContents) {
+  for (const { file, content, isStripped } of fileContents) {
     if (content === null) continue;
     const ext = path.posix.extname(file).toLowerCase();
     const ws = workspaceMap.isMonorepo ? findWorkspaceForFile(file, workspaceMap) : null;
     const tsConfig = ws ? (tsConfigByWorkspace.get(ws.path) ?? rootTsConfig) : rootTsConfig;
     const extracted =
       ext === '.py'
-        ? extractPythonImports(file, content, fileSet)
-        : extractJsImports(file, content, fileSet, tsConfig, workspaceMap);
+        ? extractPythonImports(file, content, fileSet, isStripped ? content : undefined)
+        : extractJsImports(file, content, fileSet, tsConfig, workspaceMap, isStripped ? content : undefined);
 
     for (const u of extracted.unresolved) {
       unresolvedSet.add(u);

@@ -88,30 +88,35 @@ describe('scanImports & module grouping', () => {
         specifier: '../db/client.js',
         resolvedFile: 'src/db/client.ts',
         kind: 'dynamic',
+        line: 6,
       },
       {
         fromFile: 'src/api/orders.ts',
         specifier: '../domain/order.js',
         resolvedFile: 'src/domain/order.ts',
         kind: 'type',
+        line: 3,
       },
       {
         fromFile: 'src/api/orders.ts',
         specifier: '@/domain/service',
         resolvedFile: 'src/domain/service.ts',
         kind: 'import',
+        line: 4,
       },
       {
         fromFile: 'src/api/orders.ts',
         specifier: 'node:fs/promises',
         resolvedFile: null,
         kind: 'import',
+        line: 1,
       },
       {
         fromFile: 'src/api/orders.ts',
         specifier: 'zod',
         resolvedFile: null,
         kind: 'import',
+        line: 2,
       },
     ]);
 
@@ -260,42 +265,49 @@ describe('scanImports & module grouping', () => {
         specifier: '@/reexport',
         resolvedFile: 'src/reexport.ts',
         kind: 'import',
+        line: 7,
       },
       {
         fromFile: 'src/app/entry.ts',
         specifier: '@/types/user',
         resolvedFile: 'src/types/user.ts',
         kind: 'type',
+        line: 5,
       },
       {
         fromFile: 'src/app/entry.ts',
         specifier: '@config',
         resolvedFile: 'src/config/env.ts',
         kind: 'import',
+        line: 1,
       },
       {
         fromFile: 'src/app/entry.ts',
         specifier: '@legacy',
         resolvedFile: 'src/legacy/helper.jsx',
         kind: 'import',
+        line: 6,
       },
       {
         fromFile: 'src/app/entry.ts',
         specifier: '@ui/button',
         resolvedFile: 'src/ui/button/index.tsx',
         kind: 'import',
+        line: 3,
       },
       {
         fromFile: 'src/app/entry.ts',
         specifier: '@ui/utils',
         resolvedFile: 'src/shared/utils/index.js',
         kind: 'import',
+        line: 4,
       },
       {
         fromFile: 'src/app/entry.ts',
         specifier: 'firebase/config',
         resolvedFile: 'src/firebase/config.ts',
         kind: 'import',
+        line: 2,
       },
     ]);
   });
@@ -357,12 +369,14 @@ describe('scanImports & module grouping', () => {
         specifier: 'firebase',
         resolvedFile: null,
         kind: 'import',
+        line: 1,
       },
       {
         fromFile: 'src/auth/actions.js',
         specifier: 'src/firebase',
         resolvedFile: 'src/firebase/index.js',
         kind: 'import',
+        line: 2,
       },
     ]);
     expect(firebaseInfo.externalPackages).toEqual(['firebase']);
@@ -372,6 +386,7 @@ describe('scanImports & module grouping', () => {
         specifier: 'src/auth/action-types',
         resolvedFile: 'src/auth/action-types.js',
         kind: 'import',
+        line: 1,
       },
     ]);
 
@@ -397,5 +412,63 @@ describe('scanImports & module grouping', () => {
     expect(implicitActions.imports.find((i) => i.specifier === 'src/firebase')?.resolvedFile).toBe(
       'src/firebase/index.js',
     );
+  });
+
+  it('classifies inline { type Foo } and export { type Foo } without runtime bindings as type edges', async () => {
+    const root = await makeTempRepo();
+    await mkdir(path.join(root, 'src/a'), { recursive: true });
+    await mkdir(path.join(root, 'src/b'), { recursive: true });
+
+    await writeFile(
+      path.join(root, 'src/b/types.ts'),
+      'export interface User { id: string; }\nexport interface Role { name: string; }\nexport const helper = 1;\n',
+    );
+    await writeFile(
+      path.join(root, 'src/b/mixed.ts'),
+      'export interface MixType { ok: boolean; }\nexport const mixVal = 42;\n',
+    );
+    await writeFile(
+      path.join(root, 'src/b/reexport.ts'),
+      'export interface ReType { flag: boolean; }\n',
+    );
+    await writeFile(
+      path.join(root, 'src/a/consumer.ts'),
+      [
+        "import { type User, type Role as UserRole } from '../b/types.js';",
+        "import { type MixType, mixVal } from '../b/mixed.js';",
+        "export { type ReType } from '../b/reexport.js';",
+        'export type Local = User | UserRole | MixType | ReType;',
+        'export const out = mixVal;',
+      ].join('\n'),
+    );
+
+    const res = await scanImports({
+      rootDir: root,
+      files: ['src/a/consumer.ts', 'src/b/types.ts', 'src/b/mixed.ts', 'src/b/reexport.ts'],
+    });
+    const consumer = res.files.find((f) => f.file === 'src/a/consumer.ts')!;
+    expect(consumer.imports).toEqual([
+      {
+        fromFile: 'src/a/consumer.ts',
+        specifier: '../b/mixed.js',
+        resolvedFile: 'src/b/mixed.ts',
+        kind: 'import',
+        line: 2,
+      },
+      {
+        fromFile: 'src/a/consumer.ts',
+        specifier: '../b/reexport.js',
+        resolvedFile: 'src/b/reexport.ts',
+        kind: 'type',
+        line: 3,
+      },
+      {
+        fromFile: 'src/a/consumer.ts',
+        specifier: '../b/types.js',
+        resolvedFile: 'src/b/types.ts',
+        kind: 'type',
+        line: 1,
+      },
+    ]);
   });
 });

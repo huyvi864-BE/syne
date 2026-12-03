@@ -1,13 +1,13 @@
 # Architecture Map — syne-cli
 
-> Generated deterministically by **syne** v0.1.
+> Generated deterministically by **syne** v0.3.0.
 
 | Metric | Value |
 | :--- | :--- |
 | Stack | typescript |
-| Files Scanned | 27 |
+| Files Scanned | 29 |
 | Modules | 8 |
-| Dependencies | 18 |
+| Dependencies | 20 |
 | API Routes | 0 |
 | Data Models | 0 |
 | Infra Services | 0 |
