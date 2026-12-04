@@ -256,17 +256,18 @@ describe('diffSnapshots (drift detection)', () => {
 
     const baseline = makeSnapshot();
     const { mkdir } = await import('node:fs/promises');
-    await mkdir(path.join(repo, '.syne'), { recursive: true });
-    await writeFile(path.join(repo, '.syne/snapshot.json'), serializeSnapshot(baseline), 'utf8');
-    await execFileAsync('git', ['add', '.syne/snapshot.json'], { cwd: repo });
+    const workingDir = path.join(repo, 'packages', 'app');
+    await mkdir(path.join(workingDir, '.syne'), { recursive: true });
+    await writeFile(path.join(workingDir, '.syne/snapshot.json'), serializeSnapshot(baseline), 'utf8');
+    await execFileAsync('git', ['add', 'packages/app/.syne/snapshot.json'], { cwd: repo });
     await execFileAsync('git', ['commit', '-m', 'chore: baseline snapshot'], { cwd: repo });
 
     // Overwrite working tree file without committing
     const modified = makeSnapshot();
     modified.meta.name = 'changed-in-working-tree';
-    await writeFile(path.join(repo, '.syne/snapshot.json'), serializeSnapshot(modified), 'utf8');
+    await writeFile(path.join(workingDir, '.syne/snapshot.json'), serializeSnapshot(modified), 'utf8');
 
-    const loaded = await loadSnapshotFromGitRef(repo, 'HEAD', '.syne/snapshot.json');
+    const loaded = await loadSnapshotFromGitRef(workingDir, 'HEAD', '.syne/snapshot.json');
     expect(loaded.meta.name).toBe('acme');
   });
 });
