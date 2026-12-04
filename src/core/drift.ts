@@ -518,16 +518,13 @@ export async function loadSnapshotFromGitRef(
   }
 
   const resolvedRoot = path.resolve(rootDir);
-  let repoTopLevel = resolvedRoot;
+  let repoTopLevel: string;
   try {
-    const { stdout } = await execFileAsync('git', ['rev-parse', '--show-toplevel'], {
+    const { stdout } = await execFileAsync('git', ['rev-parse', '--show-cdup'], {
       cwd: resolvedRoot,
       encoding: 'utf8',
     });
-    const trimmedTop = stdout.trim();
-    if (trimmedTop) {
-      repoTopLevel = path.resolve(trimmedTop);
-    }
+    repoTopLevel = path.resolve(resolvedRoot, stdout.trim());
   } catch (err) {
     throw new Error(
       `Failed to resolve git repository root at "${resolvedRoot}": ${(err as Error).message}`,
