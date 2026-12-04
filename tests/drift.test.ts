@@ -266,7 +266,13 @@ describe('diffSnapshots (drift detection)', () => {
     modified.meta.name = 'changed-in-working-tree';
     await writeFile(path.join(repo, '.syne/snapshot.json'), serializeSnapshot(modified), 'utf8');
 
-    const loaded = await loadSnapshotFromGitRef(repo, 'HEAD', '.syne/snapshot.json');
+    const nestedDir = path.join(repo, 'nested');
+    await mkdir(nestedDir);
+    const loaded = await loadSnapshotFromGitRef(
+      nestedDir,
+      'HEAD',
+      '../.syne/snapshot.json',
+    );
     expect(loaded.meta.name).toBe('acme');
   });
 });
