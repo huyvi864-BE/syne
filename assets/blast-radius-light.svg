@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 270" width="920" height="270" role="img" aria-label="syne impact blast radius radar for src/scanners (light)">
+  <title>syne impact src/scanners — Blast Radius Radar</title>
+  <defs>
+    <clipPath id="br-clip">
+      <rect x="0.5" y="0.5" width="919" height="269" rx="14" />
+    </clipPath>
+    <clipPath id="radar-clip">
+      <rect x="24" y="18" width="500" height="234" rx="12" />
+    </clipPath>
+    <pattern id="dot-grid" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#E2E8F0" />
+    </pattern>
+    <radialGradient id="core-glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#DC2626" stop-opacity="0.14" />
+      <stop offset="65%" stop-color="#D97706" stop-opacity="0.05" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="ratio-fill" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#D97706" />
+      <stop offset="100%" stop-color="#DC2626" />
+    </linearGradient>
+  </defs>
+
+  <style>
+    .sans { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }
+    .mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+    @keyframes sonarRipple {
+      0% { transform: scale(0.9); opacity: 0.55; }
+      100% { transform: scale(4.8); opacity: 0; }
+    }
+    @keyframes edgePulse {
+      from { stroke-dashoffset: 24; }
+      to { stroke-dashoffset: 0; }
+    }
+    @keyframes dotPulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.35; }
+    }
+
+    .ripple-a { transform-box: fill-box; transform-origin: center; animation: sonarRipple 3.2s ease-out infinite; }
+    .ripple-b { transform-box: fill-box; transform-origin: center; animation: sonarRipple 3.2s ease-out -1.6s infinite; }
+    .hop1-edge { stroke-dasharray: 6 6; animation: edgePulse 2.4s linear infinite; }
+    .hop2-edge { stroke-dasharray: 4 6; animation: edgePulse 2.8s linear -1.2s infinite; }
+    .crit-dot { animation: dotPulse 1.8s ease-in-out infinite; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .ripple-a, .ripple-b, .hop1-edge, .hop2-edge, .crit-dot { animation: none !important; }
+      .ripple-a, .ripple-b { opacity: 0.12; }
+      .crit-dot { opacity: 1; }
+    }
+  </style>
+
+  <!-- Outer Canvas -->
+  <rect x="0.5" y="0.5" width="919" height="269" rx="14" fill="#FFFFFF" stroke="#DCE3EE" />
+  <g clip-path="url(#br-clip)">
+    <rect x="0" y="0" width="920" height="270" fill="url(#dot-grid)" />
+  </g>
+
+  <!-- LEFT CARD: Concentric Blast Radius Radar -->
+  <rect x="24" y="18" width="500" height="234" rx="12" fill="#F8FAFC" stroke="#DCE3EE" />
+  <g clip-path="url(#radar-clip)">
+    <circle cx="274" cy="135" r="120" fill="url(#core-glow)" />
+
+    <circle cx="274" cy="135" r="64" fill="none" stroke="#DCE3EE" stroke-width="1" />
+    <circle cx="274" cy="135" r="106" fill="none" stroke="#DCE3EE" stroke-width="1" stroke-dasharray="3 4" />
+
+    <circle cx="274" cy="135" r="22" fill="none" stroke="#DC2626" stroke-width="1.2" class="ripple-a" />
+    <circle cx="274" cy="135" r="22" fill="none" stroke="#D97706" stroke-width="1" class="ripple-b" />
+
+    <text x="40" y="40" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" font-weight="600" fill="#475569">BLAST RADIUS RADAR</text>
+    <text x="40" y="238" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" fill="#475569">
+      <tspan fill="#0284C7">—</tspan> Hop 1 Direct   <tspan fill="#D97706">- -</tspan> Hop 2 Transitive
+    </text>
+
+    <line x1="274" y1="120" x2="274" y2="62" stroke="#DCE3EE" stroke-width="1.5" />
+    <line x1="274" y1="120" x2="274" y2="62" stroke="#0284C7" stroke-width="1.75" class="hop1-edge" />
+
+    <line x1="218" y1="142" x2="162" y2="173" stroke="#DCE3EE" stroke-width="1.5" />
+    <line x1="218" y1="142" x2="162" y2="173" stroke="#0284C7" stroke-width="1.75" class="hop1-edge" />
+
+    <line x1="330" y1="142" x2="394" y2="173" stroke="#DCE3EE" stroke-width="1.5" />
+    <line x1="330" y1="142" x2="394" y2="173" stroke="#0284C7" stroke-width="1.75" class="hop1-edge" />
+
+    <line x1="109" y1="160" x2="109" y2="104" stroke="#DCE3EE" stroke-width="1.5" />
+    <line x1="109" y1="160" x2="109" y2="104" stroke="#D97706" stroke-width="1.75" class="hop2-edge" />
+
+    <line x1="442" y1="160" x2="442" y2="104" stroke="#DCE3EE" stroke-width="1.5" />
+    <line x1="442" y1="160" x2="442" y2="104" stroke="#D97706" stroke-width="1.75" class="hop2-edge" />
+
+    <rect x="218" y="120" width="112" height="30" rx="8" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.5" />
+    <circle cx="233" cy="135" r="3" fill="#DC2626" class="crit-dot" />
+    <text x="280" y="139" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" text-anchor="middle" fill="#0F172A">src/scanners</text>
+
+    <rect x="220" y="34" width="108" height="28" rx="7" fill="#FFFFFF" stroke="#0284C7" />
+    <text x="274" y="52" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600" text-anchor="middle" fill="#0F172A">src <tspan fill="#0284C7">[entry]</tspan></text>
+
+    <rect x="56" y="160" width="106" height="28" rx="7" fill="#FFFFFF" stroke="#0284C7" />
+    <text x="109" y="178" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600" text-anchor="middle" fill="#0F172A">src/config</text>
+
+    <rect x="394" y="160" width="96" height="28" rx="7" fill="#FFFFFF" stroke="#0284C7" />
+    <text x="442" y="178" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600" text-anchor="middle" fill="#0F172A">src/core</text>
+
+    <rect x="44" y="76" width="130" height="28" rx="7" fill="#FFFFFF" stroke="#D97706" stroke-dasharray="4 3" />
+    <text x="109" y="94" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600" text-anchor="middle" fill="#0F172A">src/mcp <tspan fill="#D97706">[entry]</tspan></text>
+
+    <rect x="380" y="76" width="124" height="28" rx="7" fill="#FFFFFF" stroke="#D97706" stroke-dasharray="4 3" />
+    <text x="442" y="94" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600" text-anchor="middle" fill="#0F172A">src/renderers</text>
+  </g>
+
+  <!-- RIGHT CARD: Bento Impact Telemetry -->
+  <g>
+    <rect x="544" y="18" width="352" height="234" rx="12" fill="#F8FAFC" stroke="#DCE3EE" />
+
+    <text x="564" y="47" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#475569">RISK LEVEL</text>
+    <rect x="774" y="30" width="102" height="26" rx="6" fill="#FEF2F2" stroke="#DC2626" />
+    <circle cx="790" cy="43" r="3" fill="#DC2626" class="crit-dot" />
+    <text x="832" y="47" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" text-anchor="middle" fill="#DC2626">CRITICAL</text>
+
+    <text x="564" y="96" class="sans" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="34" font-weight="800" letter-spacing="-1.1" fill="#0F172A">75%</text>
+    <text x="654" y="94" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" fill="#475569">6 / 8 modules affected</text>
+
+    <rect x="564" y="112" width="312" height="10" rx="5" fill="#FFFFFF" stroke="#DCE3EE" />
+    <rect x="565" y="113" width="234" height="8" rx="4" fill="url(#ratio-fill)" />
+
+    <rect x="564" y="140" width="150" height="42" rx="8" fill="#FFFFFF" stroke="#DCE3EE" />
+    <circle cx="580" cy="161" r="3" fill="#0284C7" />
+    <text x="591" y="165" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#0F172A">3 Direct (Hop 1)</text>
+
+    <rect x="726" y="140" width="150" height="42" rx="8" fill="#FFFFFF" stroke="#DCE3EE" />
+    <circle cx="742" cy="161" r="3" fill="#D97706" />
+    <text x="753" y="165" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#0F172A">2 Transitive</text>
+
+    <rect x="564" y="192" width="150" height="42" rx="8" fill="#FFFFFF" stroke="#DCE3EE" />
+    <circle cx="580" cy="213" r="3" fill="#16A34A" />
+    <text x="591" y="217" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#0F172A">2 Entry Points</text>
+
+    <rect x="726" y="192" width="150" height="42" rx="8" fill="#FFFFFF" stroke="#DCE3EE" />
+    <text x="801" y="217" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" text-anchor="middle" fill="#475569">&lt;800 tok --markdown</text>
+  </g>
+</svg>

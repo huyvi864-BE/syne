@@ -1,0 +1,296 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 420" width="920" height="420" role="img" aria-label="syne-cli v0.3.0 animated terminal demo">
+  <title>syne-cli v0.3.0 — Live Workflow Demo</title>
+  <defs>
+    <clipPath id="term-clip">
+      <rect x="0.5" y="0.5" width="919" height="419" rx="14" />
+    </clipPath>
+  </defs>
+
+  <style>
+    .sans { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }
+    .mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+    @keyframes progressSweep {
+      0% { transform: scaleX(0); }
+      100% { transform: scaleX(1); }
+    }
+
+    @keyframes s1Vis {
+      0% { opacity: 1; }
+      31% { opacity: 1; }
+      33.3% { opacity: 0; }
+      99.9% { opacity: 0; }
+      100% { opacity: 1; }
+    }
+    @keyframes s2Vis {
+      0%, 33.2% { opacity: 0; }
+      33.6% { opacity: 1; }
+      64.5% { opacity: 1; }
+      66.6% { opacity: 0; }
+      100% { opacity: 0; }
+    }
+    @keyframes s3Vis {
+      0%, 66.5% { opacity: 0; }
+      67% { opacity: 1; }
+      97.5% { opacity: 1; }
+      100% { opacity: 0; }
+    }
+
+    @keyframes s1Body { 0%, 3% { opacity: 0; } 5.5%, 31% { opacity: 1; } 33.3%, 100% { opacity: 0; } }
+    @keyframes s1Foot { 0%, 6.5% { opacity: 0; } 9%, 31% { opacity: 1; } 33.3%, 100% { opacity: 0; } }
+
+    @keyframes s2Body { 0%, 36% { opacity: 0; } 38.5%, 64.5% { opacity: 1; } 66.6%, 100% { opacity: 0; } }
+    @keyframes s2Clue { 0%, 40% { opacity: 0; } 42.5%, 64.5% { opacity: 1; } 66.6%, 100% { opacity: 0; } }
+
+    @keyframes s3Body { 0%, 69.5% { opacity: 0; } 72%, 97.5% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes s3List { 0%, 73.5% { opacity: 0; } 76%, 97.5% { opacity: 1; } 100% { opacity: 0; } }
+
+    @keyframes tab1Pill {
+      0%, 31% { fill: #15253B; stroke: #38BDF8; }
+      33.3%, 99.9% { fill: #0B0F17; stroke: #242E42; }
+      100% { fill: #15253B; stroke: #38BDF8; }
+    }
+    @keyframes tab1Text {
+      0%, 31% { fill: #38BDF8; }
+      33.3%, 99.9% { fill: #8B9BB4; }
+      100% { fill: #38BDF8; }
+    }
+    @keyframes tab2Pill {
+      0%, 33.2% { fill: #0B0F17; stroke: #242E42; }
+      33.6%, 64.5% { fill: #15253B; stroke: #38BDF8; }
+      66.6%, 100% { fill: #0B0F17; stroke: #242E42; }
+    }
+    @keyframes tab2Text {
+      0%, 33.2% { fill: #8B9BB4; }
+      33.6%, 64.5% { fill: #38BDF8; }
+      66.6%, 100% { fill: #8B9BB4; }
+    }
+    @keyframes tab3Pill {
+      0%, 66.5% { fill: #0B0F17; stroke: #242E42; }
+      67%, 97.5% { fill: #15253B; stroke: #38BDF8; }
+      100% { fill: #0B0F17; stroke: #242E42; }
+    }
+    @keyframes tab3Text {
+      0%, 66.5% { fill: #8B9BB4; }
+      67%, 97.5% { fill: #38BDF8; }
+      100% { fill: #8B9BB4; }
+    }
+
+    @keyframes pulseGlow {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.45; }
+    }
+
+    .progress-bar { transform-box: view-box; transform-origin: 0 40px; animation: progressSweep 18s linear infinite; }
+    .scene-1 { animation: s1Vis 18s ease-in-out infinite; }
+    .scene-2 { animation: s2Vis 18s ease-in-out infinite; }
+    .scene-3 { animation: s3Vis 18s ease-in-out infinite; }
+    .s1-body { animation: s1Body 18s ease-out infinite; }
+    .s1-foot { animation: s1Foot 18s ease-out infinite; }
+    .s2-body { animation: s2Body 18s ease-out infinite; }
+    .s2-clue { animation: s2Clue 18s ease-out infinite; }
+    .s3-body { animation: s3Body 18s ease-out infinite; }
+    .s3-list { animation: s3List 18s ease-out infinite; }
+
+    .tab-1-pill { animation: tab1Pill 18s linear infinite; }
+    .tab-1-text { animation: tab1Text 18s linear infinite; }
+    .tab-2-pill { animation: tab2Pill 18s linear infinite; }
+    .tab-2-text { animation: tab2Text 18s linear infinite; }
+    .tab-3-pill { animation: tab3Pill 18s linear infinite; }
+    .tab-3-text { animation: tab3Text 18s linear infinite; }
+    .pulse-badge { animation: pulseGlow 1.8s ease-in-out infinite; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .progress-bar, .scene-1, .s1-body, .s1-foot, .pulse-badge { animation: none !important; opacity: 1 !important; transform: none !important; }
+      .scene-2, .scene-3, .s2-body, .s2-clue, .s3-body, .s3-list { animation: none !important; opacity: 0 !important; }
+      .tab-1-pill { animation: none !important; fill: #15253B !important; stroke: #38BDF8 !important; }
+      .tab-1-text { animation: none !important; fill: #38BDF8 !important; }
+      .tab-2-pill, .tab-3-pill { animation: none !important; fill: #0B0F17 !important; stroke: #242E42 !important; }
+      .tab-2-text, .tab-3-text { animation: none !important; fill: #8B9BB4 !important; }
+    }
+  </style>
+
+  <!-- Terminal Frame -->
+  <rect x="0.5" y="0.5" width="919" height="419" rx="14" fill="#0B0F17" stroke="#242E42" />
+  <g clip-path="url(#term-clip)">
+    <!-- Title Header (height=40) -->
+    <rect x="0" y="0" width="920" height="40" fill="#121824" />
+    <line x1="0" y1="40" x2="920" y2="40" stroke="#242E42" stroke-width="1" />
+
+    <!-- Subtle Traffic-Light Dots -->
+    <g opacity="0.85">
+      <circle cx="22" cy="20" r="4.5" fill="#F87171" fill-opacity="0.55" />
+      <circle cx="38" cy="20" r="4.5" fill="#F59E0B" fill-opacity="0.55" />
+      <circle cx="54" cy="20" r="4.5" fill="#22C55E" fill-opacity="0.55" />
+    </g>
+
+    <!-- Centered Title (x=460, clear gap before pill 1 at x=616) -->
+    <text x="460" y="24" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" text-anchor="middle" fill="#8B9BB4">syne-cli — live workflow</text>
+
+    <!-- Non-Overlapping Right-Aligned Step Tab Pills (explicit defaults for static/reduced-motion safety) -->
+    <rect x="616" y="8" width="90" height="24" rx="6" fill="#15253B" stroke="#38BDF8" stroke-width="1" class="tab-1-pill" />
+    <text x="661" y="23.5" fill="#38BDF8" class="mono tab-1-text" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600" text-anchor="middle">01 scan</text>
+
+    <rect x="714" y="8" width="96" height="24" rx="6" fill="#0B0F17" stroke="#242E42" stroke-width="1" class="tab-2-pill" />
+    <text x="762" y="23.5" fill="#8B9BB4" class="mono tab-2-text" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600" text-anchor="middle">02 check</text>
+
+    <rect x="818" y="8" width="90" height="24" rx="6" fill="#0B0F17" stroke="#242E42" stroke-width="1" class="tab-3-pill" />
+    <text x="863" y="23.5" fill="#8B9BB4" class="mono tab-3-text" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600" text-anchor="middle">03 impact</text>
+
+    <!-- Animated 2px Progress Hairline -->
+    <rect x="0" y="40" width="920" height="2" fill="#121824" />
+    <rect x="0" y="40" width="920" height="2" fill="#38BDF8" class="progress-bar" />
+
+    <!-- ==================== SCENE 1: syne scan . ==================== -->
+    <g opacity="1" class="scene-1">
+      <text x="32" y="76" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" font-weight="600" fill="#F1F5F9">
+        <tspan fill="#38BDF8">$</tspan> npx syne-cli scan .
+      </text>
+
+      <g opacity="1" class="s1-body">
+        <polygon points="38,100 44,106.5 38,113 32,106.5" fill="#38BDF8" />
+        <text x="54" y="111" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#38BDF8">syne scan</text>
+        <text x="140" y="111" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#F1F5F9">syne-cli</text>
+        <text x="214" y="111" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#8B9BB4">(typescript)</text>
+
+        <rect x="708" y="94" width="176" height="24" rx="6" fill="#0F291E" stroke="#1E5238" />
+        <circle cx="722" cy="106" r="3" fill="#22C55E" />
+        <text x="802" y="110" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" text-anchor="middle" fill="#22C55E">100/100 (Grade A)</text>
+
+        <line x1="32" y1="130" x2="888" y2="130" stroke="#242E42" stroke-width="1" />
+
+        <g class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13">
+          <text x="32" y="160" fill="#8B9BB4">Scan Time</text>
+          <text x="148" y="160" fill="#8B9BB4">:</text>
+          <text x="166" y="160" fill="#F1F5F9">78ms</text>
+
+          <text x="32" y="186" fill="#8B9BB4">Snapshot</text>
+          <text x="148" y="186" fill="#8B9BB4">:</text>
+          <text x="166" y="186" fill="#F1F5F9">4.36 KB / 15.00 KB budget</text>
+
+          <text x="32" y="212" fill="#8B9BB4">Health</text>
+          <text x="148" y="212" fill="#8B9BB4">:</text>
+          <text x="166" y="212" font-weight="700" fill="#22C55E">100/100 (Grade A)</text>
+
+          <text x="32" y="252" font-weight="700" fill="#F1F5F9">Architecture Inventory</text>
+          <text x="48" y="278" fill="#8B9BB4">Files Scanned : <tspan fill="#F1F5F9">29</tspan></text>
+          <text x="256" y="278" fill="#8B9BB4">Modules : <tspan fill="#F1F5F9">8</tspan></text>
+          <text x="412" y="278" fill="#8B9BB4">Edges   : <tspan fill="#F1F5F9">20</tspan></text>
+
+          <text x="48" y="304" fill="#8B9BB4">Circular Deps : <tspan fill="#22C55E" font-weight="700">0</tspan></text>
+          <text x="256" y="304" fill="#8B9BB4">Max In  : <tspan fill="#F1F5F9">6</tspan></text>
+          <text x="412" y="304" fill="#8B9BB4">Max Out : <tspan fill="#F1F5F9">6</tspan></text>
+        </g>
+      </g>
+
+      <g opacity="1" class="s1-foot">
+        <path d="M33 343 L37 347.5 L44 339.5" fill="none" stroke="#22C55E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+        <text x="54" y="348" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#22C55E">No architecture violations detected.</text>
+
+        <path d="M33 373 L37 377.5 L44 369.5" fill="none" stroke="#22C55E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+        <text x="54" y="378" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#F1F5F9">.syne/snapshot.json</text>
+
+        <path d="M272 373 L276 377.5 L283 369.5" fill="none" stroke="#22C55E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+        <text x="293" y="378" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#F1F5F9">ARCHITECTURE.md</text>
+      </g>
+    </g>
+
+    <!-- ==================== SCENE 2: syne check examples/monorepo-turbo ==================== -->
+    <g opacity="0" class="scene-2">
+      <text x="32" y="76" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" font-weight="600" fill="#F1F5F9">
+        <tspan fill="#38BDF8">$</tspan> npx syne-cli check examples/monorepo-turbo
+      </text>
+
+      <g opacity="0" class="s2-body">
+        <polygon points="38,100 44,106.5 38,113 32,106.5" fill="#38BDF8" />
+        <text x="54" y="111" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#38BDF8">syne check</text>
+        <rect x="148" y="94" width="64" height="24" rx="6" fill="#2D151B" stroke="#6E2832" />
+        <text x="180" y="110" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" text-anchor="middle" fill="#F87171">FAILED</text>
+        <text x="224" y="111" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#8B9BB4">(monorepo-turbo-demo)</text>
+
+        <line x1="32" y1="130" x2="888" y2="130" stroke="#242E42" stroke-width="1" />
+
+        <g class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13">
+          <text x="32" y="160" fill="#8B9BB4">Duration</text>
+          <text x="136" y="160" fill="#8B9BB4">:</text>
+          <text x="154" y="160" fill="#F1F5F9">35ms</text>
+
+          <text x="32" y="186" fill="#8B9BB4">Health</text>
+          <text x="136" y="186" fill="#8B9BB4">:</text>
+          <text x="154" y="186" font-weight="700" fill="#F59E0B">88/100 (Grade B)</text>
+
+          <text x="32" y="212" fill="#8B9BB4">Violations</text>
+          <text x="136" y="212" fill="#8B9BB4">:</text>
+          <text x="154" y="212" fill="#F87171">1 error(s)<tspan fill="#8B9BB4">, </tspan><tspan fill="#F59E0B">0 warning(s)</tspan></text>
+
+          <!-- Clean Table Header with Full-Width Line -->
+          <text x="32" y="248" font-size="11.5" font-weight="600" fill="#8B9BB4">SEV</text>
+          <text x="104" y="248" font-size="11.5" font-weight="600" fill="#8B9BB4">RULE</text>
+          <text x="268" y="248" font-size="11.5" font-weight="600" fill="#8B9BB4">DETAILS</text>
+          <line x1="32" y1="258" x2="888" y2="258" stroke="#242E42" stroke-width="1" />
+
+          <text x="32" y="284" font-weight="700" fill="#F87171">ERROR</text>
+          <text x="104" y="284" font-weight="600" fill="#38BDF8">forbidden-imports</text>
+          <text x="268" y="284" fill="#F1F5F9">UI layer (packages/ui) must not import database layer directly</text>
+          <text x="268" y="306" fill="#8B9BB4">("packages/ui" [ui] -&gt; "packages/db" [db])</text>
+        </g>
+      </g>
+
+      <!-- Pulsing Violation Location Box -->
+      <g opacity="0" class="s2-clue">
+        <rect x="264" y="324" width="612" height="58" rx="8" fill="#1F1912" stroke="#F59E0B" stroke-width="1" class="pulse-badge" />
+        <text x="280" y="348" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" font-weight="700" fill="#F59E0B">
+          ↳ packages/ui/src/task-card.tsx:3 -&gt; @acme/db
+        </text>
+        <text x="298" y="370" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#8B9BB4">
+          resolved target: packages/db/src/index.ts
+        </text>
+      </g>
+    </g>
+
+    <!-- ==================== SCENE 3: syne impact src/scanners ==================== -->
+    <g opacity="0" class="scene-3">
+      <text x="32" y="76" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" font-weight="600" fill="#F1F5F9">
+        <tspan fill="#38BDF8">$</tspan> npx syne-cli impact src/scanners
+      </text>
+
+      <g opacity="0" class="s3-body">
+        <polygon points="38,100 44,106.5 38,113 32,106.5" fill="#38BDF8" />
+        <text x="54" y="111" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#38BDF8">syne impact</text>
+        <text x="156" y="111" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#F1F5F9">src/scanners</text>
+        <text x="262" y="111" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#8B9BB4">(module)</text>
+
+        <rect x="774" y="94" width="110" height="24" rx="6" fill="#2D151B" stroke="#F87171" class="pulse-badge" />
+        <circle cx="790" cy="106" r="3" fill="#F87171" />
+        <text x="836" y="110" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" text-anchor="middle" fill="#F87171">CRITICAL</text>
+
+        <line x1="32" y1="130" x2="888" y2="130" stroke="#242E42" stroke-width="1" />
+
+        <g class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13">
+          <text x="32" y="160" fill="#8B9BB4">Reason</text>
+          <text x="152" y="160" fill="#8B9BB4">:</text>
+          <text x="170" y="160" fill="#F1F5F9">Blast radius reaches 75% (&gt;=60%): 6/8 modules (75%)</text>
+
+          <text x="32" y="186" fill="#8B9BB4">Blast Radius</text>
+          <text x="152" y="186" fill="#8B9BB4">:</text>
+          <text x="170" y="186" fill="#F1F5F9">6/8 modules (75%), <tspan fill="#38BDF8">3 direct</tspan>, <tspan fill="#F59E0B">2 transitive</tspan> (depth 3)</text>
+        </g>
+      </g>
+
+      <g opacity="0" class="s3-list mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13">
+        <text x="32" y="226" font-weight="700" fill="#F1F5F9">Direct Dependents (hop 1)</text>
+        <text x="48" y="252" fill="#F1F5F9">- src <tspan fill="#38BDF8">[app, entry]</tspan></text>
+        <text x="258" y="252" fill="#F1F5F9">- src/config <tspan fill="#8B9BB4">[infra]</tspan></text>
+        <text x="466" y="252" fill="#F1F5F9">- src/core <tspan fill="#8B9BB4">[domain]</tspan></text>
+
+        <text x="32" y="292" font-weight="700" fill="#F1F5F9">Transitive Dependents (hop 2..3)</text>
+        <text x="48" y="318" fill="#F1F5F9">- src/mcp <tspan fill="#F59E0B">[hop 2, entry]</tspan></text>
+        <text x="314" y="318" fill="#8B9BB4">(src/mcp -&gt; src/config -&gt; src/scanners)</text>
+        <text x="48" y="344" fill="#F1F5F9">- src/renderers <tspan fill="#F59E0B">[hop 2]</tspan></text>
+        <text x="314" y="344" fill="#8B9BB4">(src/renderers -&gt; src/core -&gt; src/scanners)</text>
+
+        <text x="32" y="382" fill="#8B9BB4">Affected Entry Points (2): <tspan font-weight="700" fill="#38BDF8">src</tspan>, <tspan font-weight="700" fill="#38BDF8">src/mcp</tspan></text>
+      </g>
+    </g>
+  </g>
+</svg>

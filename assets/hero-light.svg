@@ -1,0 +1,149 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 232" width="920" height="232" role="img" aria-label="syne v0.3 hero banner (light)">
+  <title>syne — Deterministic Architecture Engine</title>
+  <defs>
+    <clipPath id="card-clip">
+      <rect x="0.5" y="0.5" width="919" height="231" rx="14" />
+    </clipPath>
+    <clipPath id="emblem-clip">
+      <rect x="40" y="54" width="124" height="124" rx="14" />
+    </clipPath>
+    <pattern id="dot-grid" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#E2E8F0" />
+    </pattern>
+    <linearGradient id="top-hairline" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0284C7" stop-opacity="0.15" />
+      <stop offset="40%" stop-color="#0284C7" stop-opacity="0.95" />
+      <stop offset="70%" stop-color="#16A34A" stop-opacity="0.85" />
+      <stop offset="100%" stop-color="#0284C7" stop-opacity="0.15" />
+    </linearGradient>
+    <linearGradient id="sweep-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0284C7" stop-opacity="0" />
+      <stop offset="50%" stop-color="#0284C7" stop-opacity="0.1" />
+      <stop offset="100%" stop-color="#0284C7" stop-opacity="0" />
+    </linearGradient>
+    <radialGradient id="ambient-glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#0284C7" stop-opacity="0.12" />
+      <stop offset="100%" stop-color="#0284C7" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+
+  <style>
+    .sans { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }
+    .mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+    @keyframes edgeFlow {
+      from { stroke-dashoffset: 24; }
+      to { stroke-dashoffset: 0; }
+    }
+    @keyframes pulseRing {
+      0%, 100% { transform: scale(1); opacity: 0.55; }
+      55% { transform: scale(1.85); opacity: 0; }
+    }
+    @keyframes dotPulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.35; }
+    }
+    @keyframes radarSweep {
+      0% { transform: translateX(-60px); }
+      50% { transform: translateX(132px); }
+      100% { transform: translateX(-60px); }
+    }
+    @keyframes caretBlink {
+      0%, 49% { opacity: 1; }
+      50%, 100% { opacity: 0; }
+    }
+
+    .flow-a { stroke-dasharray: 5 7; animation: edgeFlow 3.2s linear infinite; }
+    .flow-b { stroke-dasharray: 5 7; animation: edgeFlow 3.2s linear -1.6s infinite; }
+    .pulse-ring { transform-box: fill-box; transform-origin: center; animation: pulseRing 3.6s ease-in-out infinite; }
+    .dot-pulse { animation: dotPulse 2.4s ease-in-out infinite; }
+    .radar-sweep { animation: radarSweep 4.5s ease-in-out infinite; }
+    .caret { animation: caretBlink 1.1s steps(1, end) infinite; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .flow-a, .flow-b, .pulse-ring, .dot-pulse, .radar-sweep, .caret { animation: none !important; }
+      .pulse-ring { opacity: 0.25; }
+      .dot-pulse, .caret { opacity: 1; }
+      .radar-sweep { opacity: 0; }
+    }
+  </style>
+
+  <!-- Canvas -->
+  <rect x="0.5" y="0.5" width="919" height="231" rx="14" fill="#FFFFFF" stroke="#DCE3EE" />
+  <g clip-path="url(#card-clip)">
+    <rect x="0" y="0" width="920" height="232" fill="url(#dot-grid)" />
+    <circle cx="102" cy="116" r="110" fill="url(#ambient-glow)" />
+    <rect x="0" y="0" width="920" height="2" fill="url(#top-hairline)" />
+  </g>
+
+  <!-- Left Layered Emblem Card (124x124) -->
+  <g>
+    <rect x="40" y="54" width="124" height="124" rx="14" fill="#F8FAFC" stroke="#DCE3EE" />
+    <g clip-path="url(#emblem-clip)">
+      <rect x="40" y="54" width="48" height="124" fill="url(#sweep-grad)" class="radar-sweep" />
+    </g>
+
+    <!-- Static Hairline Edges -->
+    <line x1="78" y1="92" x2="132" y2="86" stroke="#DCE3EE" stroke-width="1.75" />
+    <line x1="78" y1="92" x2="106" y2="144" stroke="#DCE3EE" stroke-width="1.75" />
+    <line x1="132" y1="86" x2="106" y2="144" stroke="#DCE3EE" stroke-width="1.75" />
+
+    <!-- Animated Flow Overlays -->
+    <line x1="78" y1="92" x2="132" y2="86" stroke="#0284C7" stroke-width="1.75" stroke-opacity="0.9" class="flow-a" />
+    <line x1="78" y1="92" x2="106" y2="144" stroke="#16A34A" stroke-width="1.75" stroke-opacity="0.85" class="flow-b" />
+    <line x1="132" y1="86" x2="106" y2="144" stroke="#D97706" stroke-width="1.5" stroke-opacity="0.75" class="flow-a" />
+
+    <!-- Primary Hub Node + Pulse -->
+    <circle cx="78" cy="92" r="10.5" fill="none" stroke="#0284C7" stroke-width="1.5" class="pulse-ring" />
+    <circle cx="78" cy="92" r="10" fill="#FFFFFF" stroke="#0284C7" stroke-width="2" />
+    <circle cx="78" cy="92" r="3.8" fill="#0284C7" />
+
+    <!-- Secondary Nodes -->
+    <circle cx="132" cy="86" r="8" fill="#FFFFFF" stroke="#16A34A" stroke-width="2" />
+    <circle cx="132" cy="86" r="2.8" fill="#16A34A" />
+
+    <circle cx="106" cy="144" r="8" fill="#FFFFFF" stroke="#D97706" stroke-width="2" />
+    <circle cx="106" cy="144" r="2.8" fill="#D97706" />
+
+    <!-- Corner Architectural Registration Ticks -->
+    <path d="M50 68 V63 H55 M154 68 V63 H149 M50 164 V169 H55 M154 164 V169 H149" fill="none" stroke="#DCE3EE" stroke-width="1.2" />
+  </g>
+
+  <!-- Right Column Content -->
+  <text x="198" y="95" class="sans" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="46" font-weight="800" letter-spacing="-1.6" fill="#0F172A">syne</text>
+
+  <!-- Version + Zero-LLM Pill (aligned to wordmark centerline at y=79) -->
+  <g>
+    <rect x="320" y="65" width="178" height="28" rx="14" fill="#F8FAFC" stroke="#DCE3EE" />
+    <circle cx="336" cy="79" r="3.5" fill="#16A34A" class="dot-pulse" />
+    <text x="415" y="83" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600" text-anchor="middle" fill="#0284C7">v0.3 · ZERO LLM CALLS</text>
+  </g>
+
+  <!-- Subtitle (WCAG AA contrast) -->
+  <text x="198" y="126" class="sans" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15.5" font-weight="400" fill="#475569">
+    Deterministic AI snapshots, blast-radius reports, custom layer gates &amp; local MCP server.
+  </text>
+
+  <!-- Bottom Row: Command Pill + 3 Tight Centered Status Chips -->
+  <g>
+    <rect x="198" y="152" width="246" height="36" rx="8" fill="#F8FAFC" stroke="#DCE3EE" />
+    <text x="213" y="174.5" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="600" fill="#0284C7">$</text>
+    <text x="228" y="174.5" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#0F172A">npx syne-cli init --yes</text>
+    <rect x="424" y="163" width="7" height="14" rx="1.5" fill="#0284C7" class="caret" />
+
+    <!-- Chip 1: LOCAL-FIRST (112px, center x=512) -->
+    <rect x="456" y="152" width="112" height="36" rx="8" fill="#F8FAFC" stroke="#DCE3EE" />
+    <circle cx="471" cy="170" r="3" fill="#16A34A" />
+    <text x="519" y="174" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" text-anchor="middle" fill="#0F172A">LOCAL-FIRST</text>
+
+    <!-- Chip 2: <15 KB JSON (124px, center x=640) -->
+    <rect x="578" y="152" width="124" height="36" rx="8" fill="#F8FAFC" stroke="#DCE3EE" />
+    <circle cx="593" cy="170" r="3" fill="#0284C7" />
+    <text x="647" y="174" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" text-anchor="middle" fill="#0F172A">&lt;15 KB JSON</text>
+
+    <!-- Chip 3: MCP STDIO (108px, center x=766) -->
+    <rect x="712" y="152" width="108" height="36" rx="8" fill="#F8FAFC" stroke="#DCE3EE" />
+    <circle cx="727" cy="170" r="3" fill="#D97706" />
+    <text x="772" y="174" class="mono" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" text-anchor="middle" fill="#0F172A">MCP STDIO</text>
+  </g>
+</svg>
