@@ -257,6 +257,7 @@ describe('diffSnapshots (drift detection)', () => {
     const baseline = makeSnapshot();
     const { mkdir } = await import('node:fs/promises');
     await mkdir(path.join(repo, '.syne'), { recursive: true });
+    await mkdir(path.join(repo, 'src'), { recursive: true });
     await writeFile(path.join(repo, '.syne/snapshot.json'), serializeSnapshot(baseline), 'utf8');
     await execFileAsync('git', ['add', '.syne/snapshot.json'], { cwd: repo });
     await execFileAsync('git', ['commit', '-m', 'chore: baseline snapshot'], { cwd: repo });
@@ -268,5 +269,12 @@ describe('diffSnapshots (drift detection)', () => {
 
     const loaded = await loadSnapshotFromGitRef(repo, 'HEAD', '.syne/snapshot.json');
     expect(loaded.meta.name).toBe('acme');
+
+    const loadedFromNestedDir = await loadSnapshotFromGitRef(
+      path.join(repo, 'src'),
+      'HEAD',
+      path.join(repo, '.syne/snapshot.json'),
+    );
+    expect(loadedFromNestedDir.meta.name).toBe('acme');
   });
 });
